@@ -189,6 +189,7 @@ w_main:
   stz W_TRK
   stz W_QUIET
   stz W_FREE
+  stz W_LIDLE
   ldx #$8f
 : stz W_R,x
   dex
@@ -238,13 +239,13 @@ frame:
 @conv:
   lda #$14          ; message 4: sprites and palette
   jsr w_send
-  ldx #100
-  jsr w_line
   mark 5
-  lda #$12          ; message 2: convert the picture
-  jsr w_send
+  stz W_ASK
+  jsr w_sound       ; (asks for the map between channels)
   mark 6
-  jsr w_sound
+: jsr w_poll
+  lda W_ASK
+  beq :-
   mark 7
 @late:              ; scanline IRQ at the bottom (the castle has one at line 238)
   jsr w_slen
@@ -310,6 +311,40 @@ w_mark:             ; ring of 8-byte records: event, picture, line
   pla
   rts
 .endif
+
+w_poll:             ; message 5: convert the map, if the game has finished its work and waits
+  lda W_ASK
+  bne @r
+  phx
+  stz IR+IDLEF
+  lda #$15
+  jsr w_send
+: lda IR+NMIACK
+  bne :-
+  lda IR+IDLEF
+  bne @y
+  lda W_LIDLE
+  beq @busy
+  ldx #125
+  jsr w_past
+  bcc @n
+  lda #$16          ; message 6: half of a big change can be there. Show it with the next picture
+  bra @send
+@busy:              ; a game that never waits: like message 5, now
+  ldx #100
+  jsr w_past
+  bcc @n
+  lda #$12
+@send:
+  jsr w_send
+  stz W_LIDLE
+  bra @a
+@y: lda #1
+  sta W_LIDLE
+@a: lda #1
+  sta W_ASK
+@n: plx
+@r: rts
 
 w_slen:             ; zero set: no scanline IRQ wanted. Carry set: line 200 or later
   lda f:REG41+$50
@@ -909,8 +944,13 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   jmp @conv
   bcc @vbl
   cmp #4
-  bne @sl
+  bne :+
   jmp @conv
+: bcc @sl
+  cmp #6
+  bne *+5
+  jmp @conv
+  jmp @idle
 @vbl:
   lda #$80
   sta VBL
@@ -973,6 +1013,76 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   inc INTRAP
   stz NMIACK
   jml [EXITV]
+@idle:              ; is the game in a loop of loads, compares and a branch back?
+  inc INTRAP
+  phx
+  lda 4,s
+  sta EA
+  lda 5,s
+  sta EA+1
+  bpl @work2        ; (code in RAM)
+  clc
+  xce
+  rep #$10
+  .i16
+  phb
+  lda CURB
+  pha
+  plb
+  ldx EA
+  lda #4
+  sta EA+2
+@op:
+  lda a:$0000,x
+  cmp #$a5          ; two bytes
+  beq @i2
+  cmp #$c5
+  beq @i2
+  cmp #$24
+  beq @i2
+  cmp #$c9
+  beq @i2
+  cmp #$ad
+  beq @i3
+  cmp #$cd
+  beq @i3
+  cmp #$2c
+  beq @i3
+  and #$1f
+  cmp #$10
+  bne @work
+  lda a:$0001,x
+  cmp #$f0
+  bcc @work
+  lda #1
+  bra @got
+@i3:
+  inx
+@i2:
+  inx
+  inx
+  dec EA+2
+  bne @op
+@work:
+  lda #0
+@got:
+  plb
+  sta f:IDLEF
+  sep #$10
+  .i8
+  sec
+  xce
+  lda IDLEF
+  beq @work2
+  lda #2
+  sta VAL
+  plx
+  dec INTRAP
+  bra @conv
+@work2:
+  plx
+  stz NMIACK
+  jml [EXITV]
 @conv:
   inc INTRAP
   stz NMIACK
@@ -1003,7 +1113,9 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   bne :+
   jsr convert1
   bra :++
-: lda #1
+: and #4            ; message 6
+  sta a:NOMAP
+  lda #1
   sta f:CONVB
   jsr convert
 : 

@@ -80,6 +80,9 @@ convert:
   A8
   jsr key_setup
   stz z:<BUSY
+  lda a:NOMAP
+  beq *+5
+  jmp @clean
   lda z:<DIRTY
   bne *+5
   jmp @clean

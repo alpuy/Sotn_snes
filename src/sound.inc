@@ -6,7 +6,9 @@ w_sound:
   .a8
   .i16
   jsr w_music
+  jsr w_poll
   jsr w_voice
+  jsr w_poll
   jmp w_sfx
 
 w_dsp:              ; DSP register X (low byte) = A
@@ -527,6 +529,9 @@ w_sfx:
   iny
   iny
   iny
+  phy
+  jsr w_poll
+  ply
   cpy #16
   beq :+
   jmp @ch
