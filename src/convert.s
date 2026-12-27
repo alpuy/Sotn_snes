@@ -53,7 +53,8 @@ convert:
   jsr key_setup
   stz z:<BUSY
   lda z:<DIRTY
-  beq @clean
+  bne *+5
+  jmp @clean
   stz z:<DIRTY
   A16
   stz z:P
@@ -91,7 +92,12 @@ convert:
   bcs @scan
   stx a:RES0+4
 @scan:
+  A16
+  stz ROWN
+  A8
   jsr page_scan
+  A16
+  jsr rowflush
 @next:
   A16
   lda z:P
@@ -470,7 +476,12 @@ page_setup:
   sta z:PLE
   lda f:pg_sl,x
   sta z:SLTB
-  lda f:pg_vr,x
+  stz z:POOL
+  cpx #4
+  bne :+
+  lda #$0800
+  sta z:POOL
+:  lda f:pg_vr,x
   sta z:MAPV
   lda f:pg_en,x
   sta z:IEND
@@ -856,10 +867,13 @@ cell:
   clc
   adc z:SLTB
   tay
-  ldx a:$0000,y
-  beq :+
-  dec REFS,x
-: lda z:KEY
+  lda a:$0000,y     ; the map word as it is in VRAM
+  and #$03ff
+  asl
+  ora z:POOL
+  tax
+  dec REFS,x        ; (slots 0 and 1024 are never given out)
+  lda z:KEY
   cmp #$0100
   bcs @real
   lda #0            ; graphics bank not in this ROM: blank
@@ -872,11 +886,9 @@ cell:
   jsr alloc
 @have:
   .a16
-  sta a:$0000,y     ; slot*2
   tax
-  beq :+
   inc REFS,x
-: lsr
+  lsr
   and #$03ff
   sta z:SLOT
   lda z:EXV
@@ -886,20 +898,86 @@ cell:
   asl
   asl
   ora z:SLOT
-  sta z:SLOT
-  ldx z:<MQW
+  sta a:$0000,y
+  ; --- one or two cells of a row go to VRAM alone, more as a whole row by DMA
   lda z:IDX
+  and #$ffe0
+  cmp ROWI
+  beq :+
+  jsr rowflush
+  lda z:IDX
+  and #$ffe0
+  sta ROWI
+: lda ROWN
+  inc a
+  sta ROWN
+  cmp #2
+  beq @two
+  bcs @out
+  lda z:IDX
+  sta CELL1
+  bra @out
+@two:
+  lda z:IDX
+  sta CELL2
+@out:
+  A8
+  ldy z:IDX
+  rts
+
+; what changed in row ROWI -> entries for the S-CPU: VRAM address, map word; or
+; VRAM address | $8000, address of the 32 map words in bank $41
+rowflush:
+  .a16
+  lda ROWN
+  beq @r
+  stz ROWN
+  ldx z:<MQW
+  cmp #3
+  bcs @row
+  dec a
+  beq @one
+  ldy CELL2
+  jsr @put
+@one:
+  ldy CELL1
+  jsr @put
+  bra @w
+@row:
+  lda ROWI
+  ora #$8000
   clc
   adc z:MAPV
   sta f:MQ,x
-  lda z:SLOT
+  lda ROWI
+  asl
+  adc z:SLTB
   sta f:MQ+2,x
   txa
+  clc
   adc #4
   and #MQMASK
-  sta z:<MQW
-  A8
-  ldy z:IDX
+  tax
+@w:
+  stx z:<MQW
+@r:
+  rts
+@put:
+  tya
+  clc
+  adc z:MAPV
+  sta f:MQ,x
+  tya
+  asl
+  adc z:SLTB
+  tay
+  lda a:$0000,y
+  sta f:MQ+2,x
+  txa
+  clc
+  adc #4
+  and #MQMASK
+  tax
   rts
 
 ; KEY -> A = slot*2, queues the upload

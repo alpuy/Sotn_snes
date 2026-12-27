@@ -475,9 +475,11 @@ w_upload:
   beq @mdone
   A16
   lda f:MQ,x
+  bmi @row
   sta $2116
   lda f:MQ+2,x
   sta $2118
+@mnext:
   txa
   clc
   adc #4
@@ -490,6 +492,23 @@ w_upload:
   bne @ml
   jsr w_time
   bcc @ml
+  bra @mdone
+@row:               ; 32 map words
+  .a16
+  and #$7fff
+  sta $2116
+  lda f:MQ+2,x
+  sta $4302
+  lda #64
+  sta $4305
+  A8
+  lda #$41
+  sta $4304
+  lda #1
+  sta $420b
+  A16
+  bra @mnext
+  .a8
 @mdone:
   stx IR+MQR
 @regs:
