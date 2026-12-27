@@ -236,6 +236,10 @@ frame:
   jsr w_past
   bcc @nmi
 @conv:
+  lda #$14          ; message 4: sprites and palette
+  jsr w_send
+  ldx #100
+  jsr w_line
   mark 5
   lda #$12          ; message 2: convert the picture
   jsr w_send
@@ -899,10 +903,15 @@ sa1_nmi:
 nmi_late:           ; E mode, stack = A and the game's interrupt frame
   lda PEND
   stz PEND
+  sta VAL
   cmp #2
   bne *+5
   jmp @conv
-  bcs @sl
+  bcc @vbl
+  cmp #4
+  bne @sl
+  jmp @conv
+@vbl:
   lda #$80
   sta VBL
   bit CTRL
@@ -940,6 +949,7 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   pha
   pea ENTSTUB-1
   lda VAL
+  sei               ; as the interrupt of the NES does: or the line IRQ enters again
   rtl
 @sl:
   lda 2,s
@@ -957,6 +967,7 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   pha
   pea ENTSTUB-1
   lda VAL
+  sei               ; as the interrupt of the NES does: or the line IRQ enters again
   rtl
 @no:
   inc INTRAP
@@ -987,9 +998,15 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   dex
   bpl :-
   A8
-  lda #1
+  lda f:VAL
+  cmp #4
+  bne :+
+  jsr convert1
+  bra :++
+: lda #1
   sta f:CONVB
   jsr convert
+: 
   A8
   lda #0
   sta f:CONVB

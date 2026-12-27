@@ -150,6 +150,7 @@ TQ      = $41c000
 TQSIZE  = $3000          ; ring of runs: VRAM address, length, data. Length 0: go on at the start
 TQHD    = $9b60          ; the open run (convert only)
 TQNV    = $9b62          ; VRAM address that would extend it
+PART    = $9b66          ; word: the sprites of this picture are done
 TQK     = $9b64          ; bytes per tile: 16, sprites 32
 ; S-CPU WRAM
 W_FC    = $0200

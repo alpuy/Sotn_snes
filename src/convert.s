@@ -1,10 +1,12 @@
 ; NES picture state -> SNES tile maps, sprites, palette. DBR=$41, D=$0700, A8 X16.
-convert:
+; Two parts: the sprites and the palette are final when the vblank handler of the game ends;
+; the map is not, the game goes on writing it ahead of the beam.
+convert1:
   .a8
   .i16
   lda z:<FRDY
   beq :+
-  rts               ; last picture not shown yet
+  rts
 : A16
   inc z:<FRAMEC
   lda z:<FRAMEC
@@ -15,6 +17,26 @@ convert:
   lda z:<FRAMEC
   sta f:$41b204
 .endif
+  lda #$ffff
+  sta a:TQNV
+  sta a:PART
+  A8
+  jsr key_setup
+  jsr pxmode
+  jsr sprites
+  jmp palette
+
+convert:
+  .a8
+  .i16
+  lda z:<FRDY
+  beq :+
+  rts               ; last picture not shown yet
+: lda a:PART
+  bne :+
+  jsr convert1
+: A16
+  stz a:PART
   lda #300
   sta z:BUDG
   A8
@@ -34,11 +56,7 @@ convert:
   lda #16
   sta a:TQK
   jsr tqfree
-  sec
-  sbc #1600         ; for the sprites of this picture
-  bcs :+
-  lda #0
-: sta z:T0          ; 3/64: a tile takes 20 bytes at most
+  sta z:T0          ; 3/64: a tile takes 20 bytes at most
   asl
   adc z:T0
   lsr
@@ -130,9 +148,6 @@ convert:
   stz z:<ATTRD
 @clean:
   .a8
-  jsr pxmode
-  jsr sprites
-  jsr palette
   ; scroll
   A16
   lda z:<TREG
