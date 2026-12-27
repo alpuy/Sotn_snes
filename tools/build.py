@@ -105,43 +105,61 @@ import re
 for x in re.finditer(rb'\x8d\x18\x41(?=\x20[\x20-\x3f]\x07|\x68\x85\xa5)',org):
     i=x.start()
     if i not in code: prg[i:i+3]=bytes([2,sig((0x8d,'abs',0x41)),0x18]);k+=1
-# ---- the busiest FPGA RAM writes (STA $5xxx,X in a loop) call native code instead of COP.
-# It lives in the area of the drum samples, which the port does not use.
-HOT=[rb'\x9d\x20\x57\xe8\xe0\xa0']   # story: attributes of the bottom layer, 160 per picture
-hotat=max((m.end()-m.start(),0xe000+m.start()) for m in re.finditer(rb'\0+',org[3*8192:3*8192+0xc40]))[1]+2;hot0=hotat   # the boot bank does have something there
-def native(st):
-    global hotat
-    v=hotat;hotat+=len(st);assert hotat<=0xec40 and not any(org[3*8192+v-0xe000:3*8192+hotat-0xe000])
-    for e in(3,63,127):prg[e*8192+v-0xe000:e*8192+hotat-0xe000]=st
-    return bytes([0x20,v&255,v>>8])
-def hotstub(a):
-    def half(b):
-        body=bytes([0xa3,1,0xdf,b&255,b>>8,0x41])+b'\xf0\x1b'+bytes([0x9f,b&255,b>>8,0x41])
-        body+=bytes([0xda,0x8a,0x18,0x69,b&255,0x6a,0x4a,0x4a,0x4a,0x4a,0xaa,0xa9,1])
-        r=0x9c00+((b&0xff00)>>5);body+=bytes([0x9f,r&255,r>>8,0x41,0x8d,DIRTY&255,DIRTY>>8,0xfa])
-        body=bytearray(body);body[7]=len(body)-8
-        return bytes(body)+b'\x68\x28\x60'
-    lo=half(a)
-    return bytes([0x08,0x48,0xaf,0x15,0x71,0x41,0x4a,0xb0,len(lo)])+lo+half(a+0x1000)
-DIRTY=int(re.search(r'^DIRTY\s*=\s*\$(\w+)',open(os.path.dirname(os.path.abspath(__file__))+'/../src/vars.inc').read(),re.M)[1],16)
-for pat in HOT:
-    for x in re.finditer(pat,org):
-        p=x.start()
-        if p not in code: continue
-        a=org[p+1]|org[p+2]<<8
-        prg[p:p+3]=native(hotstub(a));print('native write at',hex(p))
-# sprite table in the FPGA RAM ($4C00): STA abs / abs,X = one instruction there
-st={}
-for p in code:
-    if org[p] in(0x8d,0x9d) and 0x48<=org[p+2]<0x50:
-        k=(org[p],org[p+1]|org[p+2]<<8)
-        if k not in st:a=k[1]+0x2000;st[k]=native(bytes([k[0]|2,a&255,a>>8,0x41,0x60]))
-        prg[p:p+3]=st[k]
+# ---- the busiest accesses to the FPGA RAM call native code instead of COP. It lives in the
+# area of the drum samples (E000-EC41 of each fixed bank), which the port does not use.
+DIRTY=int(re.search(r'^DIRTY\s*=\s*\$(\w+)',open(src+'/vars.inc').read(),re.M)[1],16)
+ROWF=int(re.search(r'^ROWF\s*=\s*\$(\w+)',open(src+'/vars.inc').read(),re.M)[1],16)
+z0,z1=max(((m.start(),m.end()) for m in re.finditer(rb'\0+',org[3*8192:3*8192+0xc40])),key=lambda q:q[1]-q[0])
+zone={(3,63,127):[z0+2,z1],(63,):[0,z0+2],(127,):[0,z0+2]}   # the boot bank has something below z0
+def native(st,es):
+    for k in ((es,(3,63,127)) if es in zone else ((3,63,127),)):
+        v,end=zone[k]
+        if v+len(st)<=end:
+            zone[k][0]+=len(st)
+            for e in k:prg[e*8192+v:e*8192+v+len(st)]=st
+            return bytes([0x20,v&255,0xe0+(v>>8)])
+def l3(a):return bytes([a&255,a>>8&255,a>>16])
+def mark(a):return b'\xa9\x01\x8f'+l3(ROWF+((a&0xffff)>>5))+bytes([0x8d,DIRTY&255,DIRTY>>8])
+def markx(a):return bytes([0x8a,0x18,0x69,a&255,0x6a,0x4a,0x4a,0x4a,0x4a,0xaa,0xa9,1,0x9f])+l3(ROWF+((a&0xff00)>>5))+bytes([0x8d,DIRTY&255,DIRTY>>8])
+RMW={0xee:0x1a,0xce:0x3a,0x0e:0x0a,0x4e:0x4a,0x2e:0x2a,0x6e:0x6a}
+SV=b'\x08\x68\x83\x02'   # after PHA PHA: the flags of the operation, for the last PLP
+def stub(op,a):           # E mode, 8 bits. a = address in bank $41
+    A=l3(a);t=op&0x1f
+    if op==0x8d:b=b'\x8f'+A+mark(a);return b'\x08\x48\xcf'+A+bytes([0xf0,len(b)])+b+b'\x68\x28\x60'
+    if op==0x9d:b=b'\x9f'+A+b'\xda'+markx(a)+b'\xfa';return b'\x08\x48\xdf'+A+bytes([0xf0,len(b)])+b+b'\x68\x28\x60'
+    if op==0x99:return b'\x08\x48\xda\xbb\x9f'+A+markx(a)+b'\xfa\x68\x28\x60'
+    if op in(0x8e,0x8c):return b'\x08\x48'+(b'\x8a' if op==0x8e else b'\x98')+b'\x8f'+A+mark(a)+b'\x68\x28\x60'
+    if t in(0x0d,0x1d):return bytes([op|2])+A+b'\x60'
+    if op in(0xb9,0x79,0xf9,0x39,0x19,0x59):return b'\xda\xbb'+bytes([(op|6)])+A+b'\xfa\x09\x00\x60'
+    if op==0xae:return b'\x48\xaf'+A+b'\xaa\x68\xe8\xca\x60'
+    if op==0xac:return b'\x48\xaf'+A+b'\xa8\x68\xc8\x88\x60'
+    if op==0xbc:return b'\x48\xbf'+A+b'\xa8\x68\xc8\x88\x60'
+    if op in(0xec,0xcc):return b'\x48\x48'+(b'\x8a' if op==0xec else b'\x98')+b'\xcf'+A+SV+b'\x68\x28\x60'
+    if op in RMW:return b'\x48\x48\xaf'+A+bytes([RMW[op]])+b'\x8f'+A+SV+mark(a)+b'\x68\x28\x60'
+    if op&0xef in RMW:return b'\x48\x48\xbf'+A+bytes([RMW[op&0xef]])+b'\x9f'+A+SV+b'\xda'+markx(a)+b'\xfa\x68\x28\x60'
+fps={}
+for t in T:
+    for a,c,h in t.get('fp',()):u=fps.setdefault(canon(a),[0,0]);u[0]+=c;u[1]|=h
+for a in code:                              # the sprite table at $4C00: no half, never a name table
+    if org[a] in(0x8d,0x9d) and 0x48<=org[a+2]<0x50:fps[a]=[1<<30,4]
+groups={}
+for p,(c,h) in fps.items():
+    if p not in code or h not in(1,2,4) or LEN[mode(org[p])]!=3:continue
+    a=org[p+1]|org[p+2]<<8
+    if a<0x4800 or a>=0x6000:continue
+    es=(EFAM[p>>13],) if EFAM[p>>13] else tuple(sorted({EFAM[e] for e in PB.get(p>>14,())})) if (p>>13) not in(2,66) else ()
+    g=groups.setdefault((org[p],a+(0x410000 if h==1 else 0x411000 if h==2 else 0x412000),h==4,es),[0,[]]);g[0]+=c;g[1].append(p)
+nn=nm=0
+for (op,a,oam,es),(c,ps) in sorted(groups.items(),key=lambda q:-q[1][0]/8 if q[0][2] else -q[1][0]):
+    st=bytes([op|2])+l3(a)+b'\x60' if oam else stub(op,a)
+    q=st and native(st,es)
+    if not q:nm+=c;continue
+    for p in ps:prg[p:p+3]=q;nn+=1
+print('native sites',nn,'left to COP',nm,'free',{k:v[1]-v[0] for k,v in zone.items()})
 # the helper at $0700
 for x in re.finditer(rb'(?<!\x68)\x85\xa5(\x09\x20)?\x8d\x18\x41\xa5\xa5\x60',org):
     prg[x.start():x.start()+7]=bytes([0xee,0x7c,0x07,0x5c,3 if x[1] else 0,0x80,0])   # INC INTRAP must run before leaving the bank: E mode interrupts do not save it
     print('bank helper',x.start()>>13)
-print('native code',hotat-hot0)
 print('code',len(traced),'->',len(code),'rejected paths',len(bad),'sites',n,'ram helpers',k,'signatures',len(sigs))
 assert len(sigs)<=256
 # ---- program banks
@@ -239,7 +257,7 @@ for i in [*range(0x20,0x30),*range(0x30,0x48),*range(0x70,0x76)]:w[i]='w41chg'
 w.update({0x10:'w4110',0x11:'w4111',0x12:'w4112',0x14:'w4114',0x18:'w4118',0x08:'w4108',0x1e:'w411e',0x0e:'w410e',0x06:'winset',0x16:'winset',0x51:'w4151',0x52:'w4152',0x80:'w4180',0x81:'w4181',0xfe:'w41fe'})
 rv={0x60:0x66,0x62:0xff,0x80:0x5e,0x81:1,0x90:0xff,0x91:0xff,0xc2:0xcf,0xc3:0xd6,0xce:0xa3,0xfe:0xd4,0xfd:0x80,0x57:1,0x51:1}
 pal=json.load(open(trd+'/pal.json'))
-def c15(c):return (c&255)*31//255|((c>>8&255)*31+127)//255<<5|((c>>16&255)*31+127)//255<<10
+def c15(c):return ((c&255)*31+127)//255|((c>>8&255)*31+127)//255<<5|((c>>16&255)*31+127)//255<<10
 def by(n,b):return n+':\n'+'\n'.join('  .byte '+','.join(map(str,b[i:i+32])) for i in range(0,len(b),32))+'\n'
 open(gen+'/tables.inc','w').write(SND+f'ECOUNT={len(ES)}\nCMAPN=2304\nelist: .word {",".join(map(str,ES))}\nw41tab: .addr '+'\n .addr '.join(w[i] for i in range(256))+'\n'+by('r41val',[rv.get(i,0) for i in range(256)])+'nespal: .word '+','.join(str(c15(c)) for c in pal)+'\n')
 subprocess.check_call([CA+'ca65','-g',*os.environ.get('ASFLAGS','').split(),'-I',gen,'-I',src,'-o',gen+'/engine.o','-l',gen+'/engine.lst',src+'/engine.s'])

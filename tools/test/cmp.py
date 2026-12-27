@@ -2,7 +2,7 @@
 # 224 lines, 15-bit colours. The two consoles load at different speeds, so frame numbers do not match.
 import numpy as np,sys,struct,os
 R=np.memmap(os.environ.get('REF','ref.rgb'),'u1','r').reshape(-1,240,256,3);TOP,H=8,224
-def q(a):a=a.astype('i4');return ((a[...,0]*31//255)|((a[...,1]*31+127)//255)<<5|((a[...,2]*31+127)//255)<<10).astype('u2')
+def q(a):a=a.astype('i4');return (((a[...,0]*31+127)//255)|((a[...,1]*31+127)//255)<<5|((a[...,2]*31+127)//255)<<10).astype('u2')
 out=sys.argv[1];w,h=struct.unpack('<2i',open(out,'rb').read(8));S=np.memmap(out,'u1','r').reshape(-1,8+h*w*3)
 a0,a1=(int(sys.argv[2])-1,int(sys.argv[3])) if len(sys.argv)>3 else (0,len(S))
 def fr(i,dy=8):
