@@ -1,0 +1,11 @@
+# game data never goes into the repository
+*.nes
+*.sfc
+*.smc
+*.msu
+*.pcm
+*.bps
+*.f32
+s2.js
+out/
+__pycache__/

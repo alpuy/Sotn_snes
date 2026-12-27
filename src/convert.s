@@ -1,0 +1,827 @@
+; NES picture state -> SNES tile maps, sprites, palette. DBR=$41, D=$0700, A8 X16.
+convert:
+  .a8
+  .i16
+  lda z:<FRDY
+  beq :+
+  rts               ; last picture not shown yet
+: A16
+  inc z:<FRAMEC
+  lda #300
+  sta z:BUDG
+  A8
+  lda z:<MASK
+  and #$18
+  bne :+
+  A16
+  lda #450          ; screen is black: more time per frame
+  sta z:BUDG
+  A8
+: jsr key_setup
+  stz z:<BUSY
+  lda z:<DIRTY
+  beq @clean
+  stz z:<DIRTY
+  A16
+  stz z:P
+@pg:
+  A8
+  jsr page_setup
+  bcs @next
+  jsr page_scan
+@next:
+  A16
+  lda z:P
+  inc a
+  inc a
+  sta z:P
+  cmp #6
+  bne @pg
+  A8
+  stz z:<ATTRD
+@clean:
+  .a8
+  jsr sprites
+  jsr palette
+  ; scroll
+  A16
+  lda z:<TREG
+  and #$1f
+  asl
+  asl
+  asl
+  sta z:T0
+  lda z:<TREG
+  and #$0400
+  lsr
+  lsr
+  ora z:T0
+  sta z:T0
+  A8
+  lda z:<XFINE
+  ora z:T0
+  sta z:T0
+  A16
+  lda z:T0
+  sta z:<OSCRX
+  lda z:<TREG
+  and #$03e0
+  lsr
+  lsr
+  sta z:T0
+  lda z:<TREG
+  and #$7000
+  xba
+  lsr
+  lsr
+  lsr
+  lsr
+  ora z:T0
+  sta z:<OSCRY
+  A8
+  lda z:<MASK
+  sta z:<OMASK
+  stz z:<OSPLIT
+  lda f:REG41+$20
+  and #$10
+  beq :+
+  lda f:REG41+$73
+  sta z:<OSPLIT
+: lda #1
+  sta z:<FRDY
+  rts
+
+; compact key bases for the 1K pattern slots
+key_setup:
+  .a8
+  ldx #0
+@l:
+  lda f:REG41+$30,x
+  xba
+  lda f:REG41+$40,x
+  A16
+  pha
+  phx
+  lsr
+  lsr
+  cmp #CMAPN
+  bcc :+
+  lda #0
+: tax
+  A8
+  lda f:cmap,x
+  plx
+  sta z:T0+1
+  stz z:T0
+  A16
+  pla
+  and #3
+  asl
+  asl
+  asl
+  asl
+  asl
+  asl
+  ora z:T0
+  pha
+  txa
+  asl
+  tay
+  pla
+  sta SPK,y
+  A8
+  inx
+  cpx #8
+  bne @l
+  ldy #0
+  lda z:<CTRL
+  and #$10
+  beq :+
+  ldy #8
+: A16
+  ldx #0
+: lda SPK,y
+  sta z:BGK,x
+  iny
+  iny
+  inx
+  inx
+  cpx #8
+  bne :-
+  A8
+  rts
+
+; page P/2: pointers. Carry set = nothing to show
+page_setup:
+  .a8
+  lda #$41
+  sta z:PNT+2
+  sta z:PEX+2
+  sta z:PLN+2
+  sta z:PLE+2
+  ldx z:P
+  A16
+  lda f:pg_ln,x
+  sta z:PLN
+  lda f:pg_le,x
+  sta z:PLE
+  lda f:pg_sl,x
+  sta z:SLTB
+  lda f:pg_vr,x
+  sta z:MAPV
+  lda f:pg_en,x
+  sta z:IEND
+  cpx #4
+  bne *+5
+  jmp @split
+  txa
+  lsr
+  tax
+  A8
+  lda f:REG41+$2a,x
+  sta z:T0
+  and #$c0
+  cmp #$80
+  beq @fp
+  lda f:REG41+$26,x
+  and #1
+  asl
+  asl
+  xba
+  lda #0
+  A16
+  sta z:PNT
+  bra @ext
+@fp:
+  .a8
+  lda f:REG41+$26,x
+  and #3
+  asl
+  asl
+  ora #$50
+  xba
+  lda #0
+  A16
+  sta z:PNT
+@ext:
+  A8
+  lda z:T0
+  and #3
+  beq @noext
+@ext2:
+  lda z:T0
+  and #$0c
+  ora #$50
+  xba
+  lda #0
+  A16
+  sta z:PEX
+  stz z:NOEXT
+  lda f:REG41+$21
+  and #$1f
+  xba
+  lsr
+  lsr
+  sta z:UPPER
+  ora #$8000        ; mode key
+  bra @mode
+@noext:
+  .a8
+  txa
+  asl
+  asl
+  ora #$10
+  xba
+  lda #0
+  A16
+  sta z:PEX
+  lda #1
+  sta z:NOEXT
+  lda z:BGK
+  asl
+  eor z:BGK+2
+  asl
+  eor z:BGK+4
+  asl
+  eor z:BGK+6
+  and #$7fff
+  pha
+  jsr attr_expand
+  A16
+  pla
+@mode:
+  .a16
+  ldx z:P
+  eor z:PNT
+  cmp z:MODEK,x
+  beq @same
+  sta z:MODEK,x
+  ; whole page must be rebuilt: make the remembered name table differ
+  stz z:RES0,x
+  ldy #0
+: lda [PNT],y
+  eor #$ffff
+  sta [PLN],y
+  iny
+  iny
+  cpy z:IEND
+  bne :-
+@same:
+  A8
+  clc
+  rts
+@split:
+  .a16
+  A8
+  lda f:REG41+$20
+  and #$10
+  bne :+
+  sec
+  rts
+: lda f:REG41+$2e
+  and #3
+  asl
+  asl
+  ora #$50
+  xba
+  lda #0
+  A16
+  sta z:PNT
+  A8
+  lda f:REG41+$2f
+  sta z:T0
+  jmp @ext2
+
+pg_ln: .word LNT,LNT+$400,LNT+$800
+pg_le: .word LEX,LEX+$400,LEX+$800
+pg_sl: .word SLOTS,SLOTS+$800,SLOTS+$1000
+pg_vr: .word $2000,$2400,$2800
+pg_en: .word 960,960,128
+
+; attribute table -> one palette byte per cell
+attr_expand:
+  .a16
+  ldy #0
+@l:
+  tya               ; attribute offset = 3C0 + (row/4)*8 + col/4
+  lsr
+  lsr
+  and #7
+  sta z:T0
+  tya
+  lsr
+  lsr
+  lsr
+  lsr
+  and #$38
+  ora z:T0
+  ora #$03c0
+  phy
+  tay
+  A8
+  lda [PNT],y
+  ply
+  sta z:T1
+  tya
+  and #2
+  beq :+
+  lsr z:T1
+  lsr z:T1
+: tya
+  and #$40
+  beq :+
+  lsr z:T1
+  lsr z:T1
+  lsr z:T1
+  lsr z:T1
+: lda z:T1
+  lsr
+  ror
+  ror
+  and #$c0
+  sta [PEX],y
+  iny
+  sta [PEX],y
+  iny
+  A16
+  cpy z:IEND
+  bne @l
+  rts
+
+page_scan:
+  .a8
+  ldx z:P
+  ldy z:RES0,x
+  A16
+@l:
+  lda [PNT],y
+  cmp [PLN],y
+  bne @diff
+  lda [PEX],y
+  cmp [PLE],y
+  bne @diff
+@n:
+  iny
+  iny
+  cpy z:IEND
+  bne @l
+  ldx z:P
+  stz z:RES0,x
+  A8
+  rts
+@diff:
+  .a16
+  lda z:BUDG
+  beq @stop
+  dec z:BUDG
+  A8
+  jsr cell
+  iny
+  jsr cell
+  dey
+  A16
+  bra @n
+@stop:
+  ldx z:P           ; continue here next frame
+  tya
+  sta z:RES0,x
+  A8
+  lda #1
+  sta z:<BUSY
+  sta z:<DIRTY
+  rts
+
+; one cell, Y = index
+cell:
+  .a8
+  lda [PNT],y
+  sta z:NTV
+  cmp [PLN],y
+  bne @go
+  lda [PEX],y
+  cmp [PLE],y
+  bne @go
+  rts
+@go:
+  lda z:NTV
+  sta [PLN],y
+  lda [PEX],y
+  sta [PLE],y
+  sta z:EXV
+  sty z:IDX
+  ; --- tile key
+  lda z:NOEXT
+  bne @ne
+  lda z:EXV
+  and #$3f
+  A16
+  and #$ff
+  ora z:UPPER
+  tax
+  A8
+  lda f:cmap,x
+  xba
+  lda z:NTV
+  A16
+  bra @k
+@ne:
+  .a8
+  lda z:NTV
+  lsr
+  lsr
+  lsr
+  lsr
+  lsr
+  and #6
+  A16
+  and #$ff
+  tax
+  lda z:NTV
+  and #$3f
+  ora z:BGK,x
+@k:
+  .a16
+  sta z:KEY
+  ; --- release the old tile
+  lda z:IDX
+  asl
+  clc
+  adc z:SLTB
+  tay
+  ldx a:$0000,y
+  beq :+
+  dec REFS,x
+: lda z:KEY
+  cmp #$0100
+  bcs @real
+  lda #0            ; graphics bank not in this ROM: blank
+  bra @have
+@real:
+  asl
+  tax
+  lda f:TMAPT,x
+  bne @have
+  jsr alloc
+@have:
+  .a16
+  sta a:$0000,y     ; slot*2
+  tax
+  beq :+
+  inc REFS,x
+: lsr
+  sta z:SLOT
+  lda z:EXV
+  and #$c0
+  asl
+  asl
+  asl
+  asl
+  ora z:SLOT
+  sta z:SLOT
+  ldx z:<MQW
+  lda z:IDX
+  clc
+  adc z:MAPV
+  sta f:MQ,x
+  lda z:SLOT
+  sta f:MQ+2,x
+  txa
+  adc #4
+  and #MQMASK
+  sta z:<MQW
+  A8
+  ldy z:IDX
+  rts
+
+; KEY -> A = slot*2, queues the upload
+alloc:
+  .a16
+  lda #1023
+  sta z:T0
+  ldx z:<THAND
+@l:
+  inx
+  inx
+  cpx #2048
+  bcc :+
+  ldx #2
+: lda REFS,x
+  beq @ok
+  dec z:T0
+  bne @l
+  lda #0
+  rts
+@ok:
+  stx z:<THAND
+  lda OWNER,x
+  beq :+
+  phx
+  asl
+  tax
+  lda #0
+  sta f:TMAPT,x
+  plx
+: lda z:KEY
+  sta OWNER,x
+  phx
+  asl
+  tax
+  lda 1,s
+  sta f:TMAPT,x
+  asl               ; vram = slot*8 words
+  asl
+  sta z:T1
+  lda z:KEY
+  jsr tq_put
+  pla
+  rts
+
+; A = key, T1 = vram word address
+tq_put:
+  .a16
+  ldx z:<TQW
+  pha
+  asl
+  asl
+  asl
+  asl
+  sta f:TQ,x
+  pla
+  xba
+  lsr
+  lsr
+  lsr
+  lsr
+  and #$0f
+  ora #$f0
+  sta f:TQ+2,x
+  lda z:T1
+  sta f:TQ+4,x
+  txa
+  clc
+  adc #8
+  and #TQMASK
+  sta z:<TQW
+  rts
+
+palette:
+  .a8
+  lda z:<PALD
+  bne :+
+  rts
+: stz z:<PALD
+  A16
+  ldy #0
+@l:
+  lda a:$0b80,y
+  and #$3f
+  asl
+  tax
+  lda f:nespal,x
+  pha
+  tya
+  asl
+  tax
+  pla
+  sta PALBUF,x
+  iny
+  cpy #32
+  bne @l
+  A8
+  lda #1
+  sta z:<OPALD
+  rts
+
+sprites:
+  .a8
+  A16
+  stz z:OI
+  stz z:OO
+@l:
+  ldx z:OI
+  lda OAMSH,x
+  and #$ff
+  cmp #$ef
+  bcc :+
+  jmp @next
+: sec
+  sbc #7
+  sta z:SYY
+  lda OAMSH+2,x     ; attr, x
+  sta z:SXX
+  and #$c0
+  sta z:SATT
+  lda z:SXX
+  and #3
+  asl
+  ora z:SATT
+  sta z:SATT
+  lda z:SXX
+  and #$20
+  beq :+
+  lda #$10
+  bra :++
+: lda #$20
+: ora z:SATT
+  sta z:SATT
+  lda OAMSH+1,x
+  and #$ff
+  sta z:NTV
+  lda z:<CTRL
+  and #$20
+  bne @tall
+  ; 8x8
+  lda z:<CTRL
+  and #$08
+  sta z:T0
+  lda z:NTV
+  bra @key
+@tall:
+  lda z:NTV
+  and #1
+  asl
+  asl
+  asl
+  sta z:T0
+  lda z:NTV
+  and #$fe
+@key:
+  pha
+  lsr
+  lsr
+  lsr
+  lsr
+  lsr
+  and #6
+  ora z:T0
+  tax
+  pla
+  and #$3f
+  ora SPK,x
+  sta z:KEY
+  cmp #$0100
+  bcs :+
+  jmp @next
+: lsr
+  tax
+  lda SMAP,x
+  and #$ff
+  bne @have
+  jsr oalloc
+@have:
+  tax
+  lda z:<FRAMEC
+  sta z:T0
+  A8
+  sta STAMP,x
+  A16
+  txa
+  asl
+  sta z:SLOT        ; first 8x8 of the pair
+  lda z:<CTRL
+  and #$20
+  bne @two
+  lda z:KEY
+  and #1
+  ora z:SLOT
+  jsr oput
+  bra @next
+@two:
+  lda z:SATT
+  and #$80
+  beq @up
+  lda z:SLOT
+  inc a
+  jsr oput
+  lda z:SYY
+  clc
+  adc #8
+  sta z:SYY
+  lda z:SLOT
+  jsr oput
+  bra @next
+@up:
+  lda z:SLOT
+  jsr oput
+  lda z:SYY
+  clc
+  adc #8
+  sta z:SYY
+  lda z:SLOT
+  inc a
+  jsr oput
+@next:
+  lda z:OI
+  clc
+  adc #4
+  sta z:OI
+  cmp #256
+  beq :+
+  jmp @l
+: lda z:OO
+@fill:
+  cmp #512
+  beq @done
+  tax
+  lda #$f000
+  sta OAMBUF,x
+  stz OAMBUF+2,x
+  txa
+  clc
+  adc #4
+  bra @fill
+@done:
+  A8
+  rts
+oput:               ; A = tile number
+  .a16
+  pha
+  ldx z:OO
+  A8
+  lda z:SXX+1
+  sta OAMBUF,x
+  lda z:SYY
+  sta OAMBUF+1,x
+  A16
+  pla
+  A8
+  sta OAMBUF+2,x
+  xba
+  ora z:SATT
+  sta OAMBUF+3,x
+  A16
+  txa
+  clc
+  adc #4
+  sta z:OO
+  rts
+
+oalloc:             ; KEY -> A = pair slot
+  .a16
+  lda #255
+  sta z:T1
+  ldx z:<OHAND
+  A8
+@l:
+  inx
+  cpx #256
+  bcc :+
+  ldx #1
+: lda STAMP,x
+  cmp z:<FRAMEC
+  beq @no           ; in use now
+  ldy z:T1
+  beq @ok           ; went round once: accept anything not in use
+  inc a
+  cmp z:<FRAMEC
+  bne @ok           ; else it was shown in the previous picture
+@no:
+  ldy z:T1
+  beq @l
+  dey
+  sty z:T1
+  bra @l
+@ok:
+  A16
+  stx z:<OHAND
+  txa
+  asl
+  tay
+  lda SOWN,y
+  beq :+
+  phx
+  tax
+  A8
+  stz SMAP,x
+  A16
+  plx
+: lda z:KEY
+  lsr
+  sta SOWN,y
+  tay
+  txa
+  A8
+  sta SMAP,y
+  A16
+  phx
+  asl
+  asl
+  asl
+  asl
+  asl
+  clc
+  adc #$4000
+  sta z:T1
+  lda z:KEY
+  and #$fffe
+  pha
+  jsr tq_put
+  lda z:T1
+  clc
+  adc #16
+  sta z:T1
+  pla
+  inc a
+  jsr tq_put
+  pla
+  rts

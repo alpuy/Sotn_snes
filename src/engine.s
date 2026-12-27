@@ -1,0 +1,1335 @@
+; SotN NES (mapper 666) -> SNES SA-1 + MSU-1.
+; The SA-1 runs the game's own 6502 code in emulation mode. Every access to NES
+; hardware was replaced by COP #sig; cop_h below performs it. See docs/DESIGN.md.
+.p816
+.smart -
+.include "vars.inc"
+
+.macro A8
+  sep #$20
+  .a8
+.endmacro
+.macro A16
+  rep #$20
+  .a16
+.endmacro
+.macro XY16
+  rep #$10
+  .i16
+.endmacro
+
+.segment "CODE"
+; ====================================================================== S-CPU
+reset:
+  sei
+  clc
+  xce
+  rep #$30
+  .a16
+  .i16
+  ldx #$1fff
+  txs
+  lda #0
+  tcd
+  A8
+  pha
+  plb
+  lda #$8f
+  sta $2100
+  stz $4200
+  stz $420c
+  lda #$20          ; hold SA-1 in reset
+  sta $2200
+  stz $2201
+  lda #$80
+  sta $2220         ; block 0 at 00-1F / C0-CF
+  lda #$81
+  sta $2221
+  lda #$82
+  sta $2222
+  lda #$04          ; F0-FF = fifth megabyte (graphics, tables); A0-BF stays on the fourth
+  sta $2223
+  stz $2224
+  lda #$80
+  sta $2226         ; S-CPU may write BW-RAM
+  stz $2228
+  lda #$ff
+  sta $2229
+  ; clear I-RAM, BW-RAM bank 41-43 (40 holds the save)
+  ldx #$07fe
+: stz $3000,x
+  stz $3001,x
+  dex
+  dex
+  bpl :-
+  ldx #0
+  A16
+  lda #0
+: sta f:$410000,x
+  inx
+  inx
+  bne :-
+  ldx #$4000
+: sta f:$400000,x
+  inx
+  inx
+  bne :-
+  A8
+  ; registers
+  ldx #$2101
+: stz $00,x
+  inx
+  cpx #$2115
+  bne :-
+  ldx #$2123
+: stz $00,x
+  inx
+  cpx #$2134
+  bne :-
+  lda #$02
+  sta $2101         ; OBJ 8x8, tiles at $4000
+  lda #$00
+  sta $2105         ; mode 0
+  lda #$21
+  sta $2107         ; BG1 map $2000, 64x32
+  lda #$28
+  sta $2108         ; BG2 map $2800
+  stz $210b
+  stz $210c
+  lda #$e0
+  sta $2132
+  lda #$30
+  sta $2130
+  lda #$80
+  sta $2115
+  ; clear VRAM, CGRAM, OAM
+  ldx #0
+  stx $2116
+  stx $1f00
+  ldx #$1f00
+  stx $4302
+  stz $4304
+  lda #$09
+  sta $4300
+  lda #$18
+  sta $4301
+  ldx #0
+  stx $4305
+  lda #1
+  sta $420b
+  stz $2121
+  ldx #512
+: stz $2122
+  dex
+  bne :-
+  stz $2102
+  stz $2103
+  ldx #256
+  lda #$f0
+: stz $2104
+  sta $2104
+  dex
+  bne :-
+  ldx #32
+: stz $2104
+  dex
+  bne :-
+  jsr spc_boot
+  ; copy WRAM code
+  ldx #0
+: lda f:__WCODE_LOAD__,x
+  sta f:$7e0000+__WCODE_RUN__,x
+  inx
+  cpx #__WCODE_SIZE__
+  bne :-
+  ldx #.loword(sa1_reset)
+  stx $2203
+  ldx #.loword(sa1_nmi)
+  stx $2205
+  ldx #.loword(sa1_nmi)
+  stx $2207
+  jml f:$7e0000+w_main
+
+.include "spcboot.inc"
+
+; ---- runs from WRAM so the SA-1 has the ROM for itself
+.segment "WCODE"
+w_main:
+  .a8
+  .i16
+  lda #1
+  sta $4200         ; joypad autoread
+  stz W_FC
+  stz W_TRK
+  stz W_QUIET
+  stz W_FREE
+  ldx #$8f
+: stz W_R,x
+  dex
+  bpl :-
+  lda #$ff
+  sta W_PTICK
+  stz $2200         ; start the SA-1
+frame:
+: lda $4212
+  bmi :-
+: lda $4212
+  bpl :-
+  inc W_FC
+  jsr w_upload
+: lda $4212
+  lsr
+  bcs :-
+  ldx $4218
+  stx IR+PADRAW
+  lda #$11          ; message 1: vblank
+  jsr w_send
+  ldx #38
+  jsr w_line
+@irq:               ; message 3: scanline IRQ, repeated while the game masks it
+  lda IR+SLEN
+  beq @noirq
+  lda IR+NMIACK
+  bne :+
+  lda #$13
+  jsr w_send
+: ldx #100
+  jsr w_past
+  bcc @irq
+@noirq:
+  ldx #100
+  jsr w_line
+  lda #$12          ; message 2: convert the picture
+  jsr w_send
+  jsr w_sound
+  jmp frame
+
+w_send:             ; the SA-1 must have taken the last message, or it is lost
+  xba
+: lda IR+NMIACK
+  bne :-
+  inc a
+  sta IR+NMIACK
+  xba
+  sta $2200
+  rts
+
+w_past:             ; carry set when the beam is at line X or later
+  stx W_T
+  lda $213f
+  lda $2137
+  lda $213d
+  sta W_T+2
+  lda $213d
+  and #1
+  sta W_T+3
+  ldx W_T+2
+  cpx W_T
+  rts
+
+w_line:             ; wait for scanline X of the picture
+  stx W_T
+: lda $4212
+  bmi :-
+: lda $213f
+  lda $2137
+  lda $213d
+  sta W_T+2
+  lda $213d
+  and #1
+  sta W_T+3
+  ldx W_T+2
+  cpx W_T
+  bcc :-
+  rts
+
+w_upload:
+  lda IR+FRDY
+  bne :+
+  rts
+: lda IR+OMASK
+  and #$18
+  beq @off
+  lda IR+BUSY
+  beq @on
+@off:
+  lda #$8f
+  sta $2100
+  stz $420c
+  lda #1
+  sta W_FREE
+  bra @go
+@on:
+  stz W_FREE
+@go:
+  ; OAM
+  stz $2102
+  stz $2103
+  ldx #$0400
+  stx $4300
+  ldx #OAMBUF
+  stx $4302
+  lda #$41
+  sta $4304
+  ldx #512
+  stx $4305
+  lda #1
+  sta $420b
+  ; palette
+  lda IR+OPALD
+  beq @nopal
+  stz IR+OPALD
+  ldx #$2200
+  stx $4300
+  ldx #PALBUF
+  stz $2121
+  jsr palblk
+  lda #32
+  sta $2121
+  ldx #PALBUF
+  jsr palblk
+  ldy #0
+: tya
+  asl
+  asl
+  asl
+  asl
+  ora #$80
+  sta $2121
+  A16
+  tya
+  asl
+  asl
+  asl
+  adc #PALBUF+32
+  tax
+  A8
+  stx $4302
+  ldx #8
+  stx $4305
+  lda #1
+  sta $420b
+  iny
+  cpy #4
+  bne :-
+@nopal:
+  ; tiles: 8-byte records (src.w, bank.b, -, vram.w, -, -)
+  ldx #$1801
+  stx $4300
+  ldx IR+TQR
+@tl:
+  cpx IR+TQW
+  beq @tdone
+  A16
+  lda f:TQ,x
+  sta $4302
+  lda f:TQ+4,x
+  sta $2116
+  lda #16
+  sta $4305
+  A8
+  lda f:TQ+2,x
+  sta $4304
+  lda #1
+  sta $420b
+  A16
+  txa
+  clc
+  adc #8
+  and #TQMASK
+  tax
+  A8
+  jsr w_time
+  bcc @tl
+  stx IR+TQR
+  bra @regs         ; out of time: map entries must wait for their tiles
+@tdone:
+  stx IR+TQR
+  ldx IR+MQR
+@ml:
+  cpx IR+MQW
+  beq @mdone
+  A16
+  lda f:MQ,x
+  sta $2116
+  lda f:MQ+2,x
+  sta $2118
+  txa
+  clc
+  adc #4
+  and #MQMASK
+  tax
+  A8
+  jsr w_time
+  bcc @ml
+@mdone:
+  stx IR+MQR
+@regs:
+  lda IR+OSCRX
+  sta $210d
+  lda IR+OSCRX+1
+  sta $210d
+  stz $210f
+  stz $210f
+  lda #7
+  sta $2110
+  stz $2110
+  ; HDMA tables: BG1 vertical scroll with the 240-line wrap, layer split
+  A16
+  lda IR+OSCRY      ; nes line shown at the top = scry + 8
+  clc
+  adc #7
+  sta W_T
+  A8
+  ldx #0
+  A16
+  lda #239
+  sec
+  sbc W_T           ; lines until the wrap
+  A8
+  bmi @wrapped
+  beq @wrapped
+  cmp #224
+  bcs @nowrap
+  cmp #128
+  bcc :+
+  sbc #127
+  pha
+  lda #127
+  jsr vrow
+  pla
+: jsr vrow
+@wrapped:
+  A16
+  lda W_T
+  clc
+  adc #16
+  sta W_T
+  A8
+@nowrap:
+  lda #1
+  jsr vrow
+  stz W_VT,x
+  ; TM table
+  lda IR+OSPLIT
+  beq @nosplit
+  sec
+  sbc #8
+  sta W_TM
+  lda IR+OMASK
+  and #$10
+  ora #$02
+  sta W_TM+1
+  lda #1
+  sta W_TM+2
+  jsr tmval
+  sta W_TM+3
+  stz W_TM+4
+  bra @hd
+@nosplit:
+  lda #1
+  sta W_TM
+  jsr tmval
+  sta W_TM+1
+  stz W_TM+2
+@hd:
+  ldx #$0e02
+  stx $4360
+  ldx #W_VT
+  stx $4362
+  lda #$7e
+  sta $4364
+  ldx #$2c00
+  stx $4370
+  ldx #W_TM
+  stx $4372
+  lda #$7e
+  sta $4374
+  lda W_FREE
+  bne @done
+  lda #$c0
+  sta $420c
+  ldx IR+TQR        ; keep black until everything reached VRAM after a blank
+  cpx IR+TQW
+  bne @done
+  ldx IR+MQR
+  cpx IR+MQW
+  bne @done
+  lda #$0f
+  sta $2100
+@done:
+  stz IR+FRDY
+  rts
+tmval:              ; NES mask -> BG1 + OBJ
+  lda IR+OMASK
+  pha
+  lsr
+  lsr
+  lsr
+  and #1
+  sta W_T
+  pla
+  and #$10
+  ora W_T
+  rts
+vrow:
+  sta W_VT,x
+  A16
+  lda W_T
+  sta W_VT+1,x
+  A8
+  inx
+  inx
+  inx
+  rts
+palblk:
+  stx $4302
+  lda #$41
+  sta $4304
+  ldx #32
+  stx $4305
+  lda #1
+  sta $420b
+  rts
+w_time:             ; carry set when the blanking time is nearly over
+  lda W_FREE
+  bne @ok
+  lda $213f
+  lda $2137
+  lda $213d
+  xba
+  lda $213d
+  lsr
+  bcs @r            ; line >= 256
+  xba
+  cmp #225
+  bcc @late
+  cmp #252
+@r: rts
+@ok: clc
+  rts
+@late: sec
+  rts
+
+.include "sound.inc"
+
+.segment "CODE"
+; ======================================================================= SA-1
+sa1_reset:
+  sei
+  clc
+  xce
+  rep #$30
+  .a16
+  .i16
+  ldx #$01ff
+  txs
+  lda #0
+  tcd
+  A8
+  pha
+  plb
+  lda #$ff
+  sta $222a
+  lda #$80
+  sta $2227
+  stz $2225
+  stz $2209
+  stz $2230
+  ldx #stubs_end-stubs-1
+: lda stubs,x
+  sta COPENT,x
+  dex
+  bpl :-
+  ldx #.loword(EXSTUB)
+  stx EXITV
+  ldx #.loword(RTIOP)
+  stx RTIV
+  ldx nmiret
+  stx NMIRET
+  ldx nmiret+2
+  stx NMIRET+2
+  stz INNMI
+  stz VREQ
+  lda #$d4
+  sta VSTAT
+  ldx #$ffff
+  stx WTAG
+  stx WTAG+2
+  stx WTAG+4
+  inx
+  stx WNEXT
+  stx BN
+  dex
+  stx B
+  stx E
+  ldx #3
+  stx EN
+  jsr bankset
+  ldx #8
+  stx OHAND
+  stx THAND
+  jsr regs_init
+  lda #$10
+  sta $220b
+  sta $220a
+  ldx $fffc         ; DBR = first pair bank
+  stx EA
+  lda CURB
+  sta EA+2
+  ldx #0
+  txy
+  sep #$30
+  sec
+  xce
+  lda #0
+  jml [EA]
+  .i16
+
+stubs:              ; COPENT and EXSTUB run from I-RAM, visible in every program bank
+  inc INTRAP
+  jml f:cop_h
+  stz INTRAP        ; EXSTUB: stack = A, P, PCL, PCH of the game
+  lda PEND
+  bne :+
+  pla
+  rti
+: jml f:nmi_late
+stubs_end:
+RTIOP = EXSTUB+9
+nmiret:             ; copied to NMIRET
+  stz INNMI
+  rti
+
+regs_init:
+  ldx #7
+: txa
+  sta f:REG41+$40,x
+  dex
+  bpl :-
+  lda #1
+  sta f:REG41+$27
+  sta f:REG41+$29
+  rts
+
+; ---- COP: E mode, PBR 0, D 0, DBR = game bank, stack: PCH PCL P
+cop_h:
+  .a8
+  .i8
+  pha
+  clc
+  xce
+  stx SVX
+  sty SVY
+  rep #$30
+  .a16
+  .i16
+  lda 3,s
+  tax
+  dex
+  lda a:$0000,x     ; signature, following byte
+  sta SIG
+.ifdef DEBUG
+  ldx $07f4
+  sta f:$41b002,x
+  lda 3,s
+  sta f:$41b000,x
+  lda CURB
+  sta f:$41b004,x
+  lda 1,s
+  sta f:$41b006,x
+  txa
+  clc
+  adc #8
+  and #$ff
+  sta $07f4
+  lda SIG
+.endif
+  and #$00ff
+  asl
+  tax
+  jmp (sigtab,x)
+
+trap_exit:          ; any M/X
+  sep #$30
+  .a8
+  .i8
+  ldx SVX
+  ldy SVY
+  sec
+  xce
+  jml [EXITV]
+  .i16
+
+brk_h:              ; stray BRK: leave everything in place for a post-mortem
+  .a8
+  .i8
+  tsx
+  stx $07f6
+@h:
+  stz $220a
+  bra @h
+  .i16
+
+; ---- NMI from the S-CPU: message 1 = vblank, 2 = convert, 3 = scanline IRQ.
+; $220A is not used as a mask: emulators can deliver an NMI some instructions
+; after it was masked. INTRAP defers it instead, whatever the M/X/E state is.
+sa1_nmi:
+  php
+  .a8
+  .i8
+  sep #$20
+  pha
+  lda #$10
+  sta f:$00220b
+  lda f:INTRAP
+  bne @defer
+  lda f:$002301
+  and #$0f
+  sta f:PEND
+  pla
+  plp
+  pha               ; as if the game had been stopped by a trap
+  bra nmi_late
+@defer:
+  lda f:$002301
+  and #$0f
+  sta f:PEND
+  lda 5,s           ; PCH: $07 = one of the I-RAM stubs, always E mode
+  cmp #$07
+  beq @stub
+  pla
+  plp
+  rti
+@stub:
+  pla
+  plp
+  jml [RTIV]
+
+nmi_late:           ; E mode, stack = A and the game's interrupt frame
+  lda PEND
+  stz PEND
+  cmp #2
+  beq @conv
+  bcs @sl
+  lda #$80
+  sta VBL
+  bit CTRL
+  bpl @no
+  phx
+  tsx
+  lda INNMI         ; the handler is not reentrant. The NES always finishes it
+  beq @take         ; in time; here a slow one drops the next vblank
+  cpx INNMI
+  bcs @take         ; that handler was abandoned (the game reset its stack)
+  plx
+.ifdef DEBUG
+  lda f:$41b200
+  inc a
+  sta f:$41b200
+.endif
+  bra @no
+@take:
+  stx INNMI
+  plx
+  pla
+  sta VAL
+  lda #>NMIRET
+  pha
+  lda #<NMIRET
+  pha
+  php
+  stz NMIACK
+  lda VAL
+  jml [NMIV]
+@sl:
+  lda 2,s
+  and #$04
+  bne @no
+  stz NMIACK
+  pla
+  jml [IRQV]
+@no:
+  inc INTRAP
+  stz NMIACK
+  jml [EXITV]
+@conv:
+  inc INTRAP
+  stz NMIACK
+  clc
+  xce
+  phx
+  phy
+  rep #$30
+  .a16
+  .i16
+  phb
+  lda #$0700
+  tcd
+  A8
+  lda #$41
+  pha
+  plb
+  jsr convert
+  rep #$30
+  .a16
+  lda #0
+  tcd
+  plb
+  sep #$30
+  .a8
+  .i8
+  ply
+  plx
+  sec
+  xce
+  jml [EXITV]
+  .i16
+
+; ---- PRG banking. BN/EN wanted, B/E mapped.
+bankset:
+  .a8
+  .i16
+  ldx BN
+  cpx B
+  bne @go
+  ldy EN
+  cpy E
+  beq @r
+@go:
+  A16
+  lda EN
+  ldx #0
+: cmp f:elist,x
+  beq @hit
+  inx
+  inx
+  cpx #ECOUNT*2
+  bne :-
+  bra @miss
+@hit:
+  txa
+  xba               ; index*2*256 = index*512
+  clc
+  adc BN
+  tax
+  A8
+  lda f:pairtab,x
+  beq @miss
+  sta CURB
+  sta EXITV+2
+  sta RTIV+2
+  sta NMIV+2
+  sta IRQV+2
+  pha
+  plb
+  ldx BN
+  stx B
+  ldx EN
+  cpx E
+  beq @r
+  stx E
+  ldx $fffa
+  stx NMIV
+  ldx $fffe
+  stx IRQV
+@r: rts
+@miss:
+  A16
+  inc MISSC
+  lda BN
+  sta MISSB
+  lda EN
+  sta MISSE
+  A8
+  rts
+
+; ---- $6000 window
+winset:
+  .a8
+  .i16
+  lda f:REG41+6
+  bmi @ram
+  xba
+  lda f:REG41+$16
+  A16
+  ldx #0
+: cmp WTAG,x
+  beq @hit
+  inx
+  inx
+  cpx #6
+  bne :-
+  ldx #0
+: cmp f:winlist,x
+  beq @load
+  inx
+  inx
+  cpx #16
+  bne :-
+  inc WMISS
+  A8
+  rts
+@load:              ; copy the 8K bank from ROM into the next window block
+  .a16
+  ldy WNEXT
+  sta WTAG,y
+  phy
+  txa
+  xba
+  asl
+  asl
+  asl
+  asl               ; index*2 -> *$2000
+  tax
+  tya
+  xba
+  asl
+  asl
+  asl
+  asl
+  adc #$4000
+  tay
+  phb
+  lda #$1fff
+  mvn #$f8,#$40
+  plb
+  plx
+  txa
+  inc a
+  inc a
+  cmp #6
+  bne :+
+  lda #0
+: sta WNEXT
+@hit:
+  txa
+  lsr
+  A8
+  clc
+  adc #2
+  sta $2225
+  rts
+@ram:
+  lda f:REG41+$16
+  and #1
+  sta $2225
+  rts
+
+; ====================================================================== I/O
+; iow: EA = address, A = value.  ior: EA = address -> A
+iow:
+  .a8
+  .i16
+  sta VAL
+  lda EA+1
+  cmp #$48
+  bcs @fp
+  cmp #$41
+  bne *+5
+  jmp iow41
+  bcs @r
+  cmp #$40
+  beq iow40
+  cmp #$20
+  bcc @ram
+  jmp iow20
+@ram:
+  ldx EA
+  lda VAL
+  sta a:$0000,x
+@r: rts
+@fp:
+  cmp #$60
+  bcs @ram
+iowfp:
+  cmp #$50
+  bcs @low
+  ldx EA            ; $4800-$4FFF = FPGA $1800
+  lda VAL
+  sta f:$412000,x
+  rts
+@low:
+  ldx EA
+  lda VAL
+  cmp f:$410000,x
+  beq :+
+  sta f:$410000,x
+  lda #1
+  sta DIRTY
+: rts
+
+iow40:
+  lda VAL
+  ldx EA
+  cpx #$4014
+  beq oamdma
+  cpx #$4016
+  beq @joy
+  cpx #$4018
+  bcs @r
+  ldy B             ; song drivers and data ($0100 up): already in the MSU track
+  cpy #$0100
+  bcs @song
+  sta f:REG40-$4000,x
+  lda #1
+  sta f:APUFL-$4000,x
+  jsr own
+@r: rts
+@song:
+  lda #0
+  jmp own
+@joy:
+  lsr
+  bcc :+
+  ldy PADRAW
+  sty JOYSH
+: rts
+
+own:                ; A = who drives the channel now
+  cpx #$4010
+  bcs @x
+  sta CHG
+  A16
+  txa
+  and #$000c
+  tax
+  A8
+  lda CHG
+  sta f:OWN40,x
+@x: rts
+
+oamdma:
+  phb
+  cmp #$48
+  bcs @fp
+  xba
+  lda #0
+  A16
+  tax
+  ldy #OAMSH
+  lda #255
+  mvn #$00,#$41
+  A8
+  plb
+  rts
+@fp:
+  clc
+  adc #$20
+  xba
+  lda #0
+  A16
+  tax
+  ldy #OAMSH
+  lda #255
+  mvn #$41,#$41
+  A8
+  plb
+  rts
+
+iow41:
+  A16
+  lda EA
+  and #$ff
+  tax
+  asl
+  tay
+  A8
+  lda VAL
+  eor f:REG41,x
+  sta CHG
+  lda VAL
+  sta f:REG41,x
+  tyx
+  jmp (w41tab,x)
+w41_none: rts
+w4118: sta BN
+  jmp bankset
+w4108: sta BN+1
+  jmp bankset
+w411e: sta EN
+  jmp bankset
+w410e: sta EN+1
+  jmp bankset
+w4151: lda #1
+  sta SLEN
+  rts
+w4152: stz SLEN
+  rts
+w4180: ldx B
+  stx SONGB
+  inc TICKS
+  rts
+w4181: lda #1
+  sta SONGF
+  rts
+w41fe: sta VOICE
+  lda #$d5
+  sta VSTAT
+  lda #1
+  sta VREQ
+  rts
+w41chg:
+  lda CHG
+  bne wdirty
+  rts
+wdirty:
+  lda #1
+  sta DIRTY
+  sta ATTRD
+  rts
+
+iow20:
+  lda EA
+  and #7
+  asl
+  A16
+  and #$ff
+  tax
+  A8
+  lda VAL
+  jmp (w20tab,x)
+w20tab: .addr w2000,w2001,w20n,w20n,w20n,w2005,w2006,w2007
+w20n: rts
+w2000:
+  sta CTRL
+  and #3
+  asl
+  asl
+  sta VAL
+  lda TREG+1
+  and #$f3
+  ora VAL
+  sta TREG+1
+  rts
+w2001: sta MASK
+  rts
+w2005:
+  lda WTOG
+  bne @y
+  inc WTOG
+  lda VAL
+  and #7
+  sta XFINE
+  lda VAL
+  lsr
+  lsr
+  lsr
+  sta VAL
+  lda TREG
+  and #$e0
+  ora VAL
+  sta TREG
+  rts
+@y: stz WTOG
+  lda VAL
+  and #7
+  asl
+  asl
+  asl
+  asl
+  sta VAL+1
+  lda TREG+1
+  and #$0c
+  ora VAL+1
+  sta TREG+1
+  lda VAL
+  and #$c0
+  asl
+  rol
+  rol
+  ora TREG+1
+  sta TREG+1
+  lda VAL
+  and #$38
+  asl
+  asl
+  sta VAL
+  lda TREG
+  and #$1f
+  ora VAL
+  sta TREG
+  rts
+w2006:
+  lda WTOG
+  bne @lo
+  inc WTOG
+  lda VAL
+  and #$3f
+  sta TREG+1
+  rts
+@lo: stz WTOG
+  lda VAL
+  sta TREG
+  ldx TREG
+  stx VREG
+  rts
+w2007:
+  A16
+  lda VREG
+  and #$3fff
+  tax
+  lda CTRL
+  and #4
+  beq :+
+  lda #31
+: inc a
+  clc
+  adc VREG
+  sta VREG
+  A8
+  cpx #$3f00
+  bcs @pal
+  cpx #$2000
+  bcs *+5
+  jmp @r
+  ; name table through slot control
+  A16
+  txa
+  and #$0c00
+  xba
+  lsr
+  lsr
+  tay               ; slot
+  txa
+  and #$03ff
+  sta EA
+  tyx
+  A8
+  lda f:REG41+$2a,x
+  and #$c0
+  cmp #$80
+  beq @nfp
+  lda f:REG41+$26,x
+  and #1
+  asl
+  asl
+  ora EA+1
+  sta EA+1
+  ldx EA
+  lda VAL
+  sta f:$410000,x
+  bra @d
+@nfp:
+  lda f:REG41+$26,x
+  and #3
+  asl
+  asl
+  ora EA+1
+  sta EA+1
+  ldx EA
+  lda VAL
+  sta f:$415000,x
+@d: jmp wdirty
+@pal:
+  A16
+  txa
+  and #$1f
+  tax
+  A8
+  lda VAL
+  and #$3f
+  sta f:NPAL,x
+  txa
+  and #3
+  bne :+
+  txa
+  eor #$10
+  A16
+  and #$1f
+  tax
+  A8
+  lda VAL
+  and #$3f
+  sta f:NPAL,x
+: lda #1
+  sta PALD
+@r: rts
+
+ior:
+  .a8
+  .i16
+  lda EA+1
+  cmp #$60
+  bcs @mem
+  cmp #$50
+  bcs @fl
+  cmp #$48
+  bcs @fh
+  cmp #$41
+  beq @r41
+  cmp #$40
+  beq @r40
+  cmp #$20
+  bcs @r20
+@mem:
+  ldx EA
+  lda a:$0000,x
+  rts
+@fl: ldx EA
+  lda f:$410000,x
+  rts
+@fh: ldx EA
+  lda f:$412000,x
+  rts
+@r20:
+  lda EA
+  and #7
+  cmp #2
+  bne @z
+  stz WTOG
+  lda VBL
+  stz VBL
+  rts
+@z: lda #0
+  rts
+@r40:
+  lda EA
+  cmp #$16
+  beq @joy
+  cmp #$17
+  beq @j2
+  cmp #$18
+  bcs @z
+  lda #0
+  rts
+@j2: lda #$40
+  rts
+@joy:
+  A16
+  asl JOYSH
+  A8
+  lda #$40
+  adc #0
+  rts
+@r41:
+  A16
+  lda EA
+  and #$ff
+  tax
+  A8
+  cpx #$fe
+  beq @voice
+  lda f:r41val,x
+  bne :+
+  lda f:REG41,x
+  rts
+: cmp #1            ; 1 stands for zero
+  bne :+
+  lda #0
+: rts
+@voice:
+  lda VSTAT
+  rts
+
+.include "sigs.inc"
+.include "convert.s"
+.include "tables.inc"
+
+.segment "HEADER"
+  .byte "SOTN NES SA1 DEMO    "
+  .byte $23,$35,$0d,$07,$01,$33,$00
+  .word $ffff,$0000
+.segment "VECTORS"
+  .word 0,0,.loword(COPENT),0,0,0,0,0
+  .word 0,0,.loword(COPENT),0,0,0,.loword(reset),.loword(brk_h)
