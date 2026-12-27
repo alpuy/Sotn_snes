@@ -1,0 +1,25 @@
+diff --git a/sa1cpu.cpp b/sa1cpu.cpp
+index c69480d..8c358aa 100644
+--- a/sa1cpu.cpp
++++ b/sa1cpu.cpp
+@@ -5,6 +5,8 @@
+ \*****************************************************************************/
+ 
+ #include "snes9x.h"
++#include <stdlib.h>
++#include <stdio.h>
+ #include "memmap.h"
+ 
+ #define CPU								SA1
+@@ -160,6 +162,11 @@ void S9xSA1MainLoop (void)
+ 			Opcodes = S9xSA1OpcodesSlow;
+ 		}
+ 
++		{ // RINGDBG
++			static struct{uint32 pc,s;uint8 op,p,a,x,y,db;} rg[4096]; static unsigned ri; static int done;
++			auto &e=rg[ri++&4095]; e.pc=SA1Registers.PBPC;e.s=SA1Registers.S.W;e.op=Op;e.p=SA1Registers.PL;e.a=SA1Registers.AL;e.x=SA1Registers.XL;e.y=SA1Registers.YL;e.db=SA1Registers.DB;
++			if(Op==0&&!done&&getenv("SA1TRACE")){done=1;FILE*f=fopen(getenv("SA1TRACE"),"w");for(unsigned i=0;i<4096;i++){auto&q=rg[(ri+i)&4095];fprintf(f,"%06x op%02x A%02x X%02x Y%02x P%02x S%04x DB%02x\n",q.pc,q.op,q.a,q.x,q.y,q.p,q.s,q.db);}fclose(f);}
++		}
+ 		Registers.PCw++;
+ 		(*Opcodes[Op].S9xOpcode)();
+ 	}

@@ -21,4 +21,4 @@ Requisitos: Python 3, cc65 (`ca65`, `ld65`), gcc; para la música, Node, numpy y
 
 `sotn.sfc`, `sotn.msu` y `sotn-1/2/3.pcm` deben estar en la misma carpeta y con el mismo nombre base.
 
-Diseño y límites: [docs/DESIGN.md](docs/DESIGN.md).
+Diseño y límites: [docs/DESIGN.md](docs/DESIGN.md). Repetir el port con otra versión: [docs/PORTING.md](docs/PORTING.md).

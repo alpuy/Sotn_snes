@@ -9,7 +9,7 @@
 `tools/build.py` sigue el código desde las trazas (`data/`) y cambia cada acceso a $2000-$5FFF por `COP #firma`.
 `cop_h` lo ejecuta contra una PPU, un mapper y un APU emulados. Cada banco SNES de 32K contiene una combinación
 {B 16K, C 8K, E 8K} de la NES. Hay 127 huecos; las combinaciones de paso comparten el banco que tiene la mitad usada.
-Los gráficos van en el quinto megabyte ($F0-$FF, `$2223=4`).
+Los gráficos, ventanas y tablas van en los MB 5-8 ($C0-$FF, `$2220-$2223 = 4,5,6,7`). Más detalle en PORTING.md.
 
 ## Interrupciones
 Los tres avisos de la S-CPU llegan por NMI: 1 vblank, 2 convertir imagen, 3 IRQ de línea. `INTRAP` aplaza un aviso

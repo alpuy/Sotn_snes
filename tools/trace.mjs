@@ -1,5 +1,5 @@
 // node trace.mjs game.nes name lastframe pad [every] : code, banks and tiles seen while a recorded pad stream plays
-// pad: one word per controller strobe, high byte = buttons, low byte = cheats (1 Richter health, 2 boss health = 1, 4 Alucard health)
+// pad: one word per controller strobe, high byte = buttons, low byte = cheats (1 Richter health, 2 boss health = 1, 4 no Start in the prologue, 8 jump to the castle)
 // env LOAD/SAVE = emulator state files, OUT = output directory
 import {make,png} from './h.mjs';import fs from 'fs';import {save,load} from './state.mjs';
 const [,,p,S,NN,padf,every]=process.argv,E_=process.env,OUT=(E_.OUT||'.')+'/';

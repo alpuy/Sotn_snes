@@ -1,0 +1,3 @@
+import {start} from './play.mjs';const [,,padf,...fr]=process.argv;const {F}=start(padf),m=F.mmap;const max=Math.max(...fr);const h=(a)=>[...a].map(x=>x.toString(16).padStart(2,'0')).join(' ');
+for(let i=1;i<=max;i++){F.frame();if(fr.includes(''+i)){const f=m.fpga;console.log(i,'mode',m.chrMode.toString(16),'ext',m.bgExtReg.toString(16),'ntb',h(m.ntBank),'ntc',h(m.ntCtrl),'split',m.splitBank,m.splitCtrl.toString(16),m.splitY0,m.splitY1,'chr',h(m.chrHi),h(m.chrLo),'px',m.chrPxCtrl);
+ for(const r of [8,14,20,24])console.log(r,'nt',h(f.slice(r*32,r*32+12)),'ex',h(f.slice(0xc00+r*32,0xc00+r*32+12)),'|nt1',h(f.slice(0x400+r*32,0x400+r*32+8)))}}

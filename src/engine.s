@@ -187,8 +187,9 @@ frame:
   ldx #38
   jsr w_line
 @irq:               ; message 3: scanline IRQ, repeated while the game masks it
-  lda IR+SLEN
+  jsr w_slen
   beq @noirq
+  bcs @noirq        ; it is for the bottom of the picture
   lda IR+NMIACK
   bne :+
   lda #$13
@@ -202,7 +203,47 @@ frame:
   lda #$12          ; message 2: convert the picture
   jsr w_send
   jsr w_sound
+@late:              ; scanline IRQ at the bottom (the castle has one at line 238)
+  jsr w_slen
+  beq @done
+  bcc @done
+  lda $4212
+  bmi @done
+  ldx #200
+  jsr w_past
+  bcc @late
+  lda IR+NMIACK
+  bne :+
+  lda #$13
+  jsr w_send
+: ldx #220
+  jsr w_past
+  bcc @late
+@done:
   jmp frame
+
+tmrow:              ; A = lines, B = layers, X = table index
+  .a8
+  cmp #128
+  bcc :+
+  sbc #127
+  pha
+  lda #127
+  jsr :+
+  pla
+: sta W_TM,x
+  inx
+  xba
+  sta W_TM,x
+  xba
+  inx
+  rts
+
+w_slen:             ; zero set: no scanline IRQ wanted. Carry set: line 200 or later
+  lda f:REG41+$50
+  cmp #200
+  lda IR+SLEN
+  rts
 
 w_send:             ; the SA-1 must have taken the last message, or it is lost
   xba
@@ -312,6 +353,29 @@ w_upload:
   iny
   cpy #4
   bne :-
+: tya               ; sprite palettes 4-7: the colour mode of $4176-$4178
+  asl
+  asl
+  asl
+  asl
+  ora #$80
+  sta $2121
+  A16
+  tya
+  asl
+  asl
+  asl
+  adc #PALALT-32
+  tax
+  A8
+  stx $4302
+  ldx #8
+  stx $4305
+  lda #1
+  sta $420b
+  iny
+  cpy #8
+  bne :-
 @nopal:
   ; tiles: 8-byte records (src.w, bank.b, -, vram.w, -, -)
   ldx #$1801
@@ -409,33 +473,46 @@ w_upload:
 @nowrap:
   lda #1
   jsr vrow
-  stz W_VT,x
+  stz W_HV,x
   ; TM table
+  ldx #0
   lda IR+OSPLIT
-  beq @nosplit
   sec
   sbc #8
-  sta W_TM
-  lda IR+OMASK
+  beq @nosplit
+  bcc @nosplit
+  sta W_T+1         ; first SNES line below the split layer
+  lda IR+OSPL0
+  sbc #8
+  bcs :+
+  lda #0
+: cmp W_T+1
+  bcs @nosplit
+  sta W_T           ; its first line
+  tay
+  jsr tmval
+  xba
+  lda W_T
+  beq :+
+  jsr tmrow
+: lda IR+OMASK
   and #$10
   ora #$02
-  sta W_TM+1
-  lda #1
-  sta W_TM+2
-  jsr tmval
-  sta W_TM+3
-  stz W_TM+4
-  bra @hd
+  xba
+  lda W_T+1
+  sec
+  sbc W_T
+  jsr tmrow
 @nosplit:
-  lda #1
-  sta W_TM
   jsr tmval
-  sta W_TM+1
-  stz W_TM+2
+  xba
+  lda #1
+  jsr tmrow
+  stz W_TM,x
 @hd:
   ldx #$0e02
   stx $4360
-  ldx #W_VT
+  ldx #W_HV
   stx $4362
   lda #$7e
   sta $4364
@@ -467,16 +544,16 @@ tmval:              ; NES mask -> BG1 + OBJ
   lsr
   lsr
   and #1
-  sta W_T
+  sta W_T+2
   pla
   and #$10
-  ora W_T
+  ora W_T+2
   rts
 vrow:
-  sta W_VT,x
+  sta W_HV,x
   A16
   lda W_T
-  sta W_VT+1,x
+  sta W_HV+1,x
   A8
   inx
   inx
@@ -882,6 +959,15 @@ winset:
   pla
 @none:
   inc WMISS
+.ifdef DEBUG        ; which one
+  pha
+  lda WMISS
+  and #$3f
+  asl
+  tax
+  pla
+  sta f:$41b300,x
+.endif
   A8
   rts
 @load:              ; SA-1 DMA copies the 8K bank into the next window block
@@ -1003,13 +1089,26 @@ iowfp:
   sta f:$412000,x
   rts
 @low:
-  ldx EA
+  jsr fpwin
   lda VAL
   cmp f:$410000,x
   beq :+
   sta f:$410000,x
   lda #1
   sta DIRTY
+: rts
+; X = EA, or EA+$1000 when $4115 maps the upper 4K of the FPGA RAM
+fpwin:
+  ldx EA
+  lda f:REG41+$15
+  lsr
+  bcc :+
+  A16
+  txa
+  clc
+  adc #$1000
+  tax
+  A8
 : rts
 
 iow40:
@@ -1066,6 +1165,22 @@ iow40:
   bcs :+
   lda #1
   sta $05e1
+: lda EA
+  and #4
+  beq :+
+  lda E             ; no pause during the prologue
+  cmp #$3f
+  bne :+
+  lda #$ef
+  and JOYSH+1
+  sta JOYSH+1
+: lda EA
+  and #8
+  beq :+
+  lda #$ed          ; end of the prologue: go on at $FFED like the game does
+  sta 5,s
+  lda #$ff
+  sta 6,s
 : rts
 .endif
   ldy PADRAW
@@ -1167,6 +1282,76 @@ music_tick:
   cpx #16
   bne :-
   rts
+; FPGA RAM port with auto-increment: how the castle writes its screens
+w4110: sta f:FPA
+  rts
+w4111: and #$1f
+  sta f:FPA+1
+  rts
+w4112:
+  A16
+  lda f:FPA
+  tax
+  A8
+  lda VAL
+  cmp f:$415000,x
+  beq fpadv
+  sta f:$415000,x
+  lda #1
+  sta DIRTY
+fpadv:
+  lda f:REG41+$11
+  bpl @r
+  jsr fpstep
+  A16
+  and #$ff
+  clc
+  adc f:FPA
+  and #$1fff
+  sta f:FPA
+  A8
+@r: rts
+fpstep:             ; -> A = 1 or 32
+  lda f:REG41+$11
+  and #$40
+  beq :+
+  lda #32
+  rts
+: lda #1
+  rts
+w4114:              ; block fill: 4*A bytes, 0 = 1024
+  jsr fpstep
+  A16
+  and #$ff
+  sta EA
+  lda VAL
+  and #$ff
+  bne :+
+  lda #256
+: asl
+  asl
+  tay
+  lda f:FPA
+  tax
+  A8
+  lda f:REG41+$13
+  sta VAL
+@l: lda VAL
+  sta f:$415000,x
+  A16
+  txa
+  clc
+  adc EA
+  and #$1fff
+  tax
+  A8
+  dey
+  bne @l
+  A16
+  txa
+  sta f:FPA
+  A8
+  jmp wdirty
 w4181: lda #1
   sta SONGF
   rts
@@ -1373,7 +1558,7 @@ ior:
   ldx EA
   lda a:$0000,x
   rts
-@fl: ldx EA
+@fl: jsr fpwin
   lda f:$410000,x
   rts
 @fh: ldx EA
@@ -1418,6 +1603,11 @@ ior:
   A8
   cpx #$fe
   beq @voice
+  cpx #$10
+  bcc :+
+  cpx #$13
+  bcc @fpp
+:
   lda f:r41val,x
   bne :+
   lda f:REG41,x
@@ -1428,6 +1618,25 @@ ior:
 : rts
 @voice:
   lda VSTAT
+  rts
+@fpp:
+  cpx #$11
+  bcc @a0
+  beq @a1
+  A16
+  lda f:FPA
+  tax
+  A8
+  lda f:$415000,x
+  pha
+  jsr fpadv
+  pla
+  rts
+@a0: lda f:FPA
+  rts
+@a1: lda f:REG41+$11
+  and #$c0
+  ora f:FPA+1
   rts
 
 .include "sigs.inc"

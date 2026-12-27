@@ -21,7 +21,32 @@ convert:
   lda #450          ; screen is black: more time per frame
   sta z:BUDG
   A8
-: jsr key_setup
+: A16
+  lda z:<TQW         ; never more new cells than the two queues can take
+  sec
+  sbc z:<TQR
+  and #TQMASK
+  lsr
+  lsr
+  lsr
+  sta z:T0
+  lda #1024-140     ; (a picture can also need 128 sprite tiles)
+  sec
+  sbc z:T0
+  jsr budmin
+  lda z:<MQW
+  sec
+  sbc z:<MQR
+  and #MQMASK
+  lsr
+  lsr
+  sta z:T0
+  lda #2040
+  sec
+  sbc z:T0
+  jsr budmin
+  A8
+  jsr key_setup
   stz z:<BUSY
   lda z:<DIRTY
   beq @clean
@@ -32,6 +57,27 @@ convert:
   A8
   jsr page_setup
   bcs @next
+  ldx z:P
+  cpx #4
+  bne @scan
+  lda f:REG41+$73   ; the split layer: only the rows that it shows
+  cmp #240
+  bcc :+
+  lda #240
+: clc
+  adc #7
+  jsr rowofs
+  stx z:IEND
+  lda f:REG41+$72
+  jsr rowofs
+  cpx z:IEND
+  bcs @next
+  ldy a:RES0+4
+  stx z:T0
+  cpy z:T0
+  bcs @scan
+  stx a:RES0+4
+@scan:
   jsr page_scan
 @next:
   A16
@@ -45,6 +91,7 @@ convert:
   stz z:<ATTRD
 @clean:
   .a8
+  jsr pxmode
   jsr sprites
   jsr palette
   ; scroll
@@ -89,10 +136,33 @@ convert:
   lda f:REG41+$20
   and #$10
   beq :+
+  lda f:REG41+$72
+  sta z:<OSPL0
   lda f:REG41+$73
   sta z:<OSPLIT
 : lda #1
   sta z:<FRDY
+  rts
+
+budmin:             ; A = free entries, two per unit of BUDG
+  .a16
+  bpl :+
+  lda #0
+: lsr
+  cmp z:BUDG
+  bcs :+
+  sta z:BUDG
+: rts
+
+rowofs:             ; A = line -> X = (line/8)*32
+  .a8
+  and #$f8
+  A16
+  and #$ff
+  asl
+  asl
+  tax
+  A8
   rts
 
 ; compact key bases for the 1K pattern slots
@@ -186,6 +256,19 @@ getidx:
   asl
   tax
   lda f:CPOS,x
+.ifdef DEBUG
+  bne :+
+  lda f:$41b202
+  inc a
+  sta f:$41b202
+  and #$3f
+  asl
+  tax
+  lda z:WANT
+  sta f:$41b380,x
+  lda #0
+:
+.endif
   A8
   beq @none
   phy
@@ -416,7 +499,7 @@ pg_ln: .word LNT,LNT+$400,LNT+$800
 pg_le: .word LEX,LEX+$400,LEX+$800
 pg_sl: .word SLOTS,SLOTS+$800,SLOTS+$1000
 pg_vr: .word $2000,$2400,$2800
-pg_en: .word 960,960,128
+pg_en: .word 960,960,960
 
 ; attribute table -> one palette byte per cell
 attr_expand:
@@ -486,8 +569,13 @@ page_scan:
   cpy z:IEND
   bne @l
   ldx z:P
-  stz a:RES0,x
+  lda a:RES0,x
+  beq :+
+  stz a:RES0,x      ; it was resumed: look at the first part again
   A8
+  lda #1
+  sta z:<DIRTY
+: A8
   rts
 @diff:
   .a16
@@ -713,10 +801,87 @@ palette:
   iny
   cpy #32
   bne @l
+  lda PXM
+  and #3
+  asl
+  asl
+  sta z:T0
+  ldy #0
+: tya
+  lsr
+  and #3
+  ora z:T0
+  tax
+  lda f:pxmap,x
+  and #$ff
+  sta z:T1
+  tya
+  and #$18
+  ora z:T1
+  tax
+  lda PALBUF+32,x
+  sta PALALT,y
+  iny
+  iny
+  cpy #32
+  bne :-
   A8
   lda #1
   sta z:<OPALD
   rts
+pxmap: .byte 0,2,4,6, 0,6,4,2, 0,6,4,6, 0,2,4,2
+
+; $4176-$4178: colours of the sprite tiles by 1K pattern slot. One mode at a time.
+pxmode:
+  .a8
+  ldx #0
+  lda f:REG41+$76
+  bpl @set
+  and #$0c
+  beq @slot
+  lsr
+  lsr
+  A16
+  and #3
+  tax
+  A8
+  lda f:pxrep,x
+  xba
+  lda f:pxrep,x
+  tax
+  bra @set
+@slot:
+  lda f:REG41+$78
+  xba
+  lda f:REG41+$77
+  tax
+@set:
+  A16
+  stx z:T1
+  ldx #0
+@l:
+  lda z:T1
+  and #3
+  beq :+
+  cmp PXM
+  beq @same
+  sta PXM
+  A8
+  lda #1
+  sta z:<PALD
+  A16
+@same:
+  lda #8
+: sta SPM,x
+  lsr z:T1
+  lsr z:T1
+  inx
+  inx
+  cpx #16
+  bne @l
+  A8
+  rts
+pxrep: .byte $00,$55,$aa,$ff
 
 sprites:
   .a8
@@ -785,6 +950,9 @@ sprites:
   and #$3f
   ora SPK,x
   sta z:KEY
+  lda SPM,x
+  tsb z:SATT
+  lda z:KEY
   cmp #$0100
   bcs :+
   jmp @next
