@@ -440,34 +440,43 @@ w_upload:
   ; tiles: 8-byte records (src.w, bank.b, -, vram.w, -, -)
   ldx #$1801
   stx $4300
+  stz $4306
+  A16
+  phd
+  lda #$4300
+  tcd
+  A8
   ldx IR+TQR
 @tl:
   cpx IR+TQW
   beq @tdone
   A16
+  ldy #1            ; ($420c = 0: the end of this routine sets it again)
+@t4:
   lda f:TQ,x
-  sta $4302
+  sta z:$02
   lda f:TQ+4,x
   sta $2116
-  lda #16
-  sta $4305
-  A8
   lda f:TQ+2,x
-  sta $4304
-  lda #1
-  sta $420b
-  A16
+  sta z:$04
+  sty $420b
   txa
   clc
   adc #8
   and #TQMASK
   tax
-  A8
+  cpx IR+TQW
+  beq :+
+  bit #$18          ; look at the beam every 4 tiles
+  bne @t4
+: A8
   jsr w_time
   bcc @tl
+  pld
   stx IR+TQR
   bra @regs         ; out of time: map entries must wait for their tiles
 @tdone:
+  pld
   stx IR+TQR
   ldx IR+MQR
 @ml:
@@ -755,7 +764,10 @@ stubs:              ; COPENT and EXSTUB run from I-RAM, visible in every program
   pla
   rti
 : jml f:nmi_late
+  stz INTRAP        ; ENTSTUB. From here an NMI finds the bank of the game in PBR
+  jmp (ENTP)
 stubs_end:
+.assert stubs_end-stubs = 27, error
 RTIOP = EXSTUB+9
 nmiret:             ; copied to NMIRET
   stz INNMI
@@ -871,7 +883,8 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   lda PEND
   stz PEND
   cmp #2
-  beq @conv
+  bne *+5
+  jmp @conv
   bcs @sl
   lda #$80
   sta VBL
@@ -900,16 +913,34 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   lda #<NMIRET
   pha
   php
+  inc INTRAP        ; no window with INTRAP = 0 outside the game's bank
   stz NMIACK
+  lda NMIV
+  sta ENTP
+  lda NMIV+1
+  sta ENTP+1
+  lda NMIV+2
+  pha
+  pea ENTSTUB-1
   lda VAL
-  jml [NMIV]
+  rtl
 @sl:
   lda 2,s
   and #$04
   bne @no
+  inc INTRAP
   stz NMIACK
   pla
-  jml [IRQV]
+  sta VAL
+  lda IRQV
+  sta ENTP
+  lda IRQV+1
+  sta ENTP+1
+  lda IRQV+2
+  pha
+  pea ENTSTUB-1
+  lda VAL
+  rtl
 @no:
   inc INTRAP
   stz NMIACK

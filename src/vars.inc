@@ -10,6 +10,8 @@ SVY     = $0754
 EA      = $0756          ; 3 bytes
 VAL     = $0759
 EXSTUB  = $0762          ; 14
+ENTSTUB = $0770          ; 6: enters a handler of the game (E mode, in the game's bank)
+ENTP    = $0776          ; its address
 COPENT  = $075b          ; 7 (one byte after VAL is spare: some writes are 16-bit)
 CTRL    = $077a
 MASK    = $077b
@@ -60,6 +62,7 @@ PEND    = $077d          ; message of the waiting NMI
 RTIV    = $07f8
 NMIRET  = $07fb          ; 4: the game's NMI handler returns through this stub
 INNMI   = $07ff          ; S at the entry of the running NMI handler, 0 = none
+PALNZ   = $9b5c          ; word: 0 = every colour is black
 WTAG    = $07ec          ; 4 words
 ROWF    = $419c00        ; one flag per 32 bytes of $41:0000-6FFF: written since the last picture
 PFULL   = $9b50          ; 3 words: the page must be compared whole

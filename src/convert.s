@@ -18,9 +18,12 @@ convert:
   lda #300
   sta z:BUDG
   A8
+  ldx a:PALNZ
+  beq @black
   lda z:<MASK
   and #$18
   bne :+
+@black:
   A16
   lda #450          ; screen is black: more time per frame
   sta z:BUDG
@@ -160,7 +163,10 @@ convert:
   sta z:<OSCRY
   A8
   lda z:<MASK
-  sta z:<OMASK
+  ldx a:PALNZ
+  bne :+
+  lda #0            ; all colours are black: blank the screen, the whole frame is good for uploads
+: sta z:<OMASK
   stz z:<OSPLIT
   lda f:REG41+$20
   and #$10
@@ -1108,6 +1114,8 @@ tq_put:
   tay
   ldx z:<TQW
   lda RBB,y
+  and #$ff
+  ora #$1000        ; 16 bytes: goes to $4304-$4305 as it is
   sta f:TQ+2,x
   pla
   and #$ff
@@ -1134,6 +1142,7 @@ palette:
   rts
 : stz z:<PALD
   A16
+  stz a:PALNZ
   ldy #0
 @l:
   lda a:$0b80,y
@@ -1147,6 +1156,7 @@ palette:
   tax
   pla
   sta PALBUF,x
+  tsb a:PALNZ
   iny
   cpy #32
   bne @l
