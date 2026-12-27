@@ -334,7 +334,16 @@ w_poll:             ; message 5: convert the map, if the game has finished its w
   ldx #100
   jsr w_past
   bcc @n
-  lda #$12
+  lda IR+MASK
+  and #$18
+  beq @blk
+  lda f:PALNZ+$410000
+  ora f:PALNZ+$410001
+  bne :+
+@blk:
+  lda #$16          ; it loads with every colour black: the map can wait, the load is shorter
+  bra @send
+: lda #$12
 @send:
   jsr w_send
   stz W_LIDLE
@@ -415,6 +424,8 @@ w_upload:
   bra @go
 @on:
   stz W_FREE
+  jsr w_time        ; the vblank is nearly over: all of it waits, or a part would be lost
+  bcs @miss
 @go:
   ; OAM
   stz $2102
@@ -490,6 +501,7 @@ w_upload:
   cpy #8
   bne :-
 @nopal:
+  jsr w_regs
   ; tiles: runs of data in a ring
   ldx #$1801
   stx $4300
@@ -501,6 +513,10 @@ w_upload:
   tcd
   ldy #1            ; ($420c = 0: the end of this routine sets it again)
   ldx IR+TQR
+  A8
+  jsr w_time
+  A16
+  bcs @tlate
 @tl:
   .a16
   cpx IR+TQW
@@ -525,6 +541,7 @@ w_upload:
   jsr w_time
   A16
   bcc @tl
+@tlate:
   A8
   pld
   stx IR+TQR
@@ -534,6 +551,9 @@ w_upload:
   pld
   stx IR+TQR
   ldx IR+MQR
+  ldy #0
+  jsr w_time
+  bcs @mdone
 @ml:
   cpx IR+MQW
   beq @mdone
@@ -550,9 +570,9 @@ w_upload:
   and #MQMASK
   tax
   A8
-  iny               ; look at the beam every 8 entries only
+  iny               ; look at the beam every 4 entries only
   tya
-  and #7
+  and #3
   bne @ml
   jsr w_time
   bcc @ml
@@ -576,6 +596,23 @@ w_upload:
 @mdone:
   stx IR+MQR
 @regs:
+  lda W_FREE
+  bne @done
+  lda #$c0
+  sta $420c
+  ldx IR+TQR        ; keep black until everything reached VRAM after a blank
+  cpx IR+TQW
+  bne @done
+  ldx IR+MQR
+  cpx IR+MQW
+  bne @done
+  lda #$0f
+  sta $2100
+@done:
+  stz IR+FRDY
+  rts
+w_regs:             ; scroll and HDMA tables. Before the tiles: a late table is a picture with a wrong scroll
+  .a8
   lda IR+OSCRX
   sta $210d
   lda IR+OSCRX+1
@@ -669,20 +706,6 @@ w_upload:
   stx $4372
   lda #$7e
   sta $4374
-  lda W_FREE
-  bne @done
-  lda #$c0
-  sta $420c
-  ldx IR+TQR        ; keep black until everything reached VRAM after a blank
-  cpx IR+TQW
-  bne @done
-  ldx IR+MQR
-  cpx IR+MQW
-  bne @done
-  lda #$0f
-  sta $2100
-@done:
-  stz IR+FRDY
   rts
 tmval:              ; NES mask -> BG1 + OBJ
   lda IR+OMASK
@@ -728,7 +751,7 @@ w_time:             ; carry set when the blanking time is nearly over
   xba
   cmp #225
   bcc @late
-  cmp #252
+  cmp #255
 @r: rts
 @ok: clc
   rts

@@ -79,10 +79,19 @@ convert:
   jsr budmin
   A8
   jsr key_setup
-  stz z:<BUSY
   lda a:NOMAP
-  beq *+5
-  jmp @clean
+  beq @map
+  ldx a:PALNZ       ; no map with this picture: BUSY stays as it is, a map that is half done must not be seen
+  beq @hide
+  lda z:<MASK
+  and #$18
+  bne :+
+@hide:
+  lda #1            ; and after a load in black it is out of date
+  sta z:<BUSY
+: jmp @clean
+@map:
+  stz z:<BUSY
   lda z:<DIRTY
   bne *+5
   jmp @clean
