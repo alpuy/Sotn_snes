@@ -1,7 +1,9 @@
-// node trace.mjs frames mode game.nes -> trace<mode>.json, pal.json (code, banks and tiles seen while playing)
-import {make,png} from './h.mjs';import fs from 'fs';
-const p=process.argv[4];
-const N=+process.argv[2],S=+process.argv[3];
+// node trace.mjs game.nes name lastframe pad [every] : code, banks and tiles seen while a recorded pad stream plays
+// pad: one word per controller strobe, high byte = buttons, low byte = cheats (1 Richter health, 2 boss health = 1, 4 Alucard health)
+// env LOAD/SAVE = emulator state files, OUT = output directory
+import {make,png} from './h.mjs';import fs from 'fs';import {save,load} from './state.mjs';
+const [,,p,S,NN,padf,every]=process.argv,E_=process.env,OUT=(E_.OUT||'.')+'/';
+const N=+NN,pad=fs.readFileSync(padf);
 const {F,o,X}=make(p),I=X.I,m=F.mmap,cpu=F.cpu,ppu=F.ppu;
 const rr=m.readReg;m.readReg=function(a){if(a>=0x4190&&a<=0x419b)return 0xff;return rr.call(this,a)};
 const wreg=m.writeReg;m.writeReg=function(a,v,s){if(a>=0x4190&&a<=0x419b)return;return wreg.call(this,a,v,s)};
@@ -12,18 +14,19 @@ let pc=0,q=0,pk='0,3';const pu=new Map();const use=a=>{if(a<0x8000||(a>=0xc000&&
  const E=(m.prg8ehi<<8)|m.prg8e,B=(m.prg16hi<<8)|m.prg16;pk=(m.prgMode&3)===2?B+','+E:'0,3';pairs.add(pk);use(pc);return em.call(this)};
 const IND=new Set([0x91,0x81,0xb1,0xa1,0x11,0x31,0x51,0x71,0xd1,0xf1,0x01,0x21,0x41,0x61,0xc1,0xe1]);
 const hit=a=>{if(a<0x2000)ramu[a&2047]=1;const op=cpu.mem[pc];if(IND.has(op)&&a>=0x2000&&a<0x6000&&q>=0)ind.set(q,op)};
-const cw=cpu.write,cl=cpu.load;cpu.write=function(a,v){hit(a);if(a===0x4180)songs.push?.([fr,m.prgLo[0]]);return cw.call(this,a,v)};cpu.load=function(a){if(a!==undefined){hit(a);use(a)}return cl.call(this,a)};
+const cw=cpu.write,cl=cpu.load;cpu.write=function(a,v){hit(a);if(a===0x4180)songs.push([fr,(m.prg16hi<<8)|m.prg16]);return cw.call(this,a,v)};cpu.load=function(a){if(a!==undefined){hit(a);use(a)}return cl.call(this,a)};
 const ex=m.extTile;m.extTile=function(e,i){c4.add(this.extBank4k(e));return ex.call(this,e,i)};
-const press=(b,on)=>on?F.buttonDown(1,b):F.buttonUp(1,b);let fr=0,maxPages=0;
-for(let i=1;i<=N;i++){fr=i;
- if(S===9){press(I.BUTTON_START,i>200&&i<206)}
- else if(i<1000){press(I.BUTTON_START,i%120<6&&i>200);press(I.BUTTON_A,i>620&&i%120>=60&&i%120<66);if(S>=4)press(I.BUTTON_SELECT,i>260&&i<400&&i%40<5)}
- else{const d=S===1||S===5||(S>=6&&i>4150&&((i/90|0)*3+S)%5<2)||(S>1&&S<6&&((i/250|0)*7+S)%5<2);press(I.BUTTON_START,0);press(I.BUTTON_RIGHT,d);press(I.BUTTON_LEFT,!d);press(I.BUTTON_A,i%70<30);press(I.BUTTON_B,i%23<6);press(I.BUTTON_UP,S>1&&i%190<40);press(I.BUTTON_DOWN,S>1&&i%170>140)}
- F.frame();
+let fr=0,maxPages=0,n=0,i0=1;const map=[I.BUTTON_A,I.BUTTON_B,I.BUTTON_SELECT,I.BUTTON_START,I.BUTTON_UP,I.BUTTON_DOWN,I.BUTTON_LEFT,I.BUTTON_RIGHT];
+if(E_.LOAD){const r=load(F,E_.LOAD);n=r.extra.n;i0=r.extra.i+1}
+const sw=cpu.write;cpu.write=function(a,v){if(a===0x4016&&(v&1)){const x=pad[n*2+1]||0,c=pad[n*2]||0,M=this.mem;n++;map.forEach((q,k)=>(x>>(7-k)&1)?F.buttonDown(1,q):F.buttonUp(1,q));
+ if((c&1)&&M[0x74])M[0x74]=50;if((c&2)&&M[0x5e1]>1&&M[0x5e1]<25)M[0x5e1]=1}return sw.call(this,a,v)};
+for(let i=i0;i<=N;i++){fr=i;
+ F.frame();if(every&&i%every===0)png(o.frame,`${OUT}${S}_${String(i).padStart(5,"0")}.png`);
  const w=(m.roomCs&0x80)?-1:((m.roomCs&15)<<8)|m.roomBank;win.add(w);
  for(let s=0;s<8;s++)c4.add(((m.chrHi[s]<<8)|m.chrLo[s])>>2);
  const u=new Set();for(let s=0;s<2;s++){const c=m.ntCtrl[s];if((c&3)!==3)continue;const e=((c>>2)&3)<<10,fp=(c&0xc0)===0x80;for(let k=0;k<960;k++)u.add((m.fpga[e+k]&63)<<8|(fp?m.fpga[((m.ntBank[s]&3)<<10)+k]:ppu.vramMem[0x2000+s*0x400+k]))}maxPages=Math.max(maxPages,u.size)}
 const sg=[];for(const [f,b] of songs)if(!sg.length||sg.at(-1)[1]!==b)sg.push([f,b]);
-fs.writeFileSync(`trace${S}.json`,JSON.stringify({code:[...code.keys()].filter(i=>code[i]),pairs:[...pairs],use:Object.fromEntries(pu),win:[...win],ind:[...ind],c4:[...c4],ram:[...ram],songs:sg,ramfree:[...ramu.keys()].filter(i=>!ramu[i])}));
+fs.writeFileSync(OUT+`trace${S}.json`,JSON.stringify({code:[...code.keys()].filter(i=>code[i]),pairs:[...pairs],use:Object.fromEntries(pu),win:[...win],ind:[...ind],c4:[...c4],ram:[...ram],songs:sg,ramfree:[...ramu.keys()].filter(i=>!ramu[i])}));
 console.log(S,'code',code.reduce((a,b)=>a+b,0),'pairs',pairs.size,'win',[...win],'ind',ind.size,'c4',c4.size,'songs',JSON.stringify(sg),'unique 2 pages',maxPages);
-fs.writeFileSync('pal.json',JSON.stringify([...ppu.palTable.curTable]));
+fs.writeFileSync(OUT+'pal.json',JSON.stringify([...ppu.palTable.curTable]));
+if(E_.SAVE)save(F,{n,song:-1,i:N},E_.SAVE);

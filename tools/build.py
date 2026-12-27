@@ -7,12 +7,28 @@ CA=os.environ.get('CC65','')
 d=open(nes,'rb').read(); assert d[:4]==b'NES\x1a'
 PRG=8<<20; prg=bytearray(d[16:16+PRG]); org=bytes(prg); chr_=d[16+PRG:16+PRG+(9<<20)]
 T=[json.load(open(f)) for f in sorted(glob.glob(trd+'/trace*.json'))]
+# The game is two programs: prologue (fixed bank 63, C000 = bank 2) and castle (fixed bank 127,
+# C000 = bank 66). Each fixed bank has dozens of copies that differ only in the drum samples at
+# E000-EC41; the MSU-1 plays the drums, so one copy of each is enough.
+vec=lambda e:org[e*8192+8186:e*8192+8192]
+EFAM=[63 if vec(e)==vec(63) else 127 if vec(e)==vec(127) else 0 for e in range(1024)]
+EFAM[3]=3
+for e in range(1024):
+    if EFAM[e]>3: assert org[e*8192+0xc42:e*8192+0x2000]==org[EFAM[e]*8192+0xc42:EFAM[e]*8192+0x2000]
+def canon(p): e=EFAM[p>>13]; return e*8192+(p&0x1fff) if e else p
 code=set(); ind={}; win=[]; c4=set(); pairs=collections.Counter()
 for t in T:
-    code|=set(t['code']); ind.update({a:b for a,b in t['ind']}); c4|=set(t['c4'])
+    code|=set(map(canon,t['code'])); ind.update({canon(a):b for a,b in t['ind']}); c4|=set(t['c4'])
     for w in t['win']:
         if w>=0 and w not in win: win.append(w)
-    for p in t['pairs']: pairs[tuple(map(int,p.split(',')))]+=1
+    for p in t['pairs']: b,e=map(int,p.split(','));pairs[b,EFAM[e]]+=1
+# Banks 256 and up hold one song each with its player. The MSU-1 plays the songs, so
+# all of them become one small bank that only reports the song and the free channels.
+MUS=256
+_es={e for _,e in pairs}
+code={p for p in code if not(p>>14>=MUS and p>>13 not in _es)}
+pairs=collections.Counter({k:v for k,v in pairs.items() if k[0]<MUS})
+songs_e={e for t in T for k in t.get('use',{}) for b,e in [tuple(map(int,k.split(',')))] if b>=MUS}
 # ---- 6502 opcode table
 M='imp izx kil izx zp zp zp zp imp imm acc imm abs abs abs abs rel izy kil izy zpx zpx zpx zpx imp aby imp aby abx abx abx abx'.split()
 def mode(op):
@@ -28,18 +44,24 @@ def mode(op):
 LEN=dict(imp=1,acc=1,imm=2,zp=2,zpx=2,zpy=2,izx=2,izy=2,rel=2,abs=3,abx=3,aby=3,ind=3)
 def legal(op): return not(op&3==3 or op in(0x00,0x02,0x12,0x22,0x32,0x42,0x52,0x62,0x72,0x92,0xb2,0xd2,0xf2,0x80,0x82,0x89,0xc2,0xe2,0x04,0x44,0x64,0x0c,0x14,0x34,0x54,0x74,0xd4,0xf4,0x1c,0x3c,0x5c,0x7c,0xdc,0xfc,0x1a,0x3a,0x5a,0x7a,0xda,0xfa,0x9c,0x9e))
 # ---- follow branches never taken in the traces
+CF=lambda e:66 if e==127 else 2
 def base(p):
     b=p>>13
-    if b==2:return 0xc000
+    if b in(2,66):return 0xc000
     if b in ES:return 0xe000
     if b in win and (b>>1,) not in Bs:return 0x6000
     return 0x8000+(p&0x2000)
+PB=collections.defaultdict(set)
+for _b,_e in pairs: PB[_b].add(_e)
 Bs={(b,) for b,_ in pairs}; ES=sorted({e for _,e in pairs})
 def target(p,a):
     bs=base(p); 
-    if bs==0xe000 and a>=0xe000:return [(p&~0x1fff)|(a&0x1fff)]
-    if 0xc000<=a<0xe000:return [2*8192+(a&0x1fff)]
-    if a>=0xe000:return [e*8192+(a&0x1fff) for e in ES if e!=3]
+    b=p>>13
+    if bs==0xe000:es=[b]
+    elif bs==0xc000:es=[e for e in ES if e!=3 and CF(e)==b]
+    else:es=[e for e in PB.get(p>>14,()) if e!=3] or [e for e in ES if e!=3] if bs!=0x6000 else [e for e in ES if e!=3]
+    if a>=0xe000:return [e*8192+(a&0x1fff) for e in es]
+    if 0xc000<=a<0xe000:return [c*8192+(a&0x1fff) for c in {CF(e) for e in es}]
     if bs in(0x8000,0xa000) and 0x8000<=a<0xc000:return [(p&~0x3fff)|(a&0x3fff)]
     if bs==0x6000 and 0x6000<=a<0x8000:return [(p&~0x1fff)|(a&0x1fff)]
     return []
@@ -79,10 +101,10 @@ k=0;i=org.find(b'\x8d\x18\x41\xa5\xa5\x60')
 while i>=0:
     if i not in code: prg[i:i+3]=bytes([2,sig((0x8d,'abs',0x41)),0x18]);k+=1
     i=org.find(b'\x8d\x18\x41\xa5\xa5\x60',i+1)
-i=org.find(b'\x8d\x18\x41\x20\x24\x07')
-while i>=0:
+import re
+for x in re.finditer(rb'\x8d\x18\x41(?=\x20[\x20-\x3f]\x07|\x68\x85\xa5)',org):
+    i=x.start()
     if i not in code: prg[i:i+3]=bytes([2,sig((0x8d,'abs',0x41)),0x18]);k+=1
-    i=org.find(b'\x8d\x18\x41\x20\x24\x07',i+1)
 print('code',len(traced),'->',len(code),'rejected paths',len(bad),'sites',n,'ram helpers',k,'signatures',len(sigs))
 assert len(sigs)<=256
 # ---- program banks
@@ -91,51 +113,60 @@ assert len(sigs)<=256
 use=collections.defaultdict(lambda:[0,0])
 for t in T:
     for k,v in t.get('use',{}).items():
-        k=tuple(map(int,k.split(',')));use[k][0]+=v[0];use[k][1]+=v[1]
+        k=tuple(map(int,k.split(',')));k=(k[0],EFAM[k[1]])
+        if k[0]>=MUS:continue
+        use[k][0]+=v[0];use[k][1]+=v[1]
 slots=[*range(0x01,0x20),*range(0x20,0x40),*range(0x80,0xc0)]
-want=[(0,3)]+[k for k,v in use.items() if v[0] and v[1] and k!=(0,3)]
+want=[(0,3)]+[(-1,e) for e in ES if e!=3]+[k for k,v in use.items() if v[0] and v[1] and k!=(0,3)]
 need=len(want)
 for k,v in sorted(use.items(),key=lambda q:-sum(q[1])):
     if v[0] and all(w[0]!=k[0] for w in want) or v[1] and all(w[1]!=k[1] for w in want): want.append(k)
-xb={p>>14 for p in traced if (p>>13) not in ES and p>>13!=2}
+xb={p>>14 for p in traced if (p>>13) not in ES and p>>13 not in(2,66)}
 for b in sorted(xb):
     if all(w[0]!=b for w in want): want.append((b,0x3f))
 print('pairs seen',len(pairs),'need both halves',need,'with single halves',len(want),'room',len(slots));assert len(want)<=len(slots)
 for k,v in sorted(use.items(),key=lambda q:-sum(q[1])):
     if k not in want and len(want)<len(slots): want.append(k)
-rom=bytearray(b'\xff'*(8<<20)); pt=bytearray(512*len(ES))
+STUB=bytearray(b'\x60'*16384);STUB[8:14]=bytes([0x4c,0x10,0x80,0x4c,0x14,0x80]);STUB[0x14:0x16]=bytes([2,sig('tick')])
+rom=bytearray(b'\0'*(8<<20)); pt=bytearray(512*len(ES))
 def b8(n):return prg[n*8192:n*8192+8192]
 for bk,(b,e) in zip(slots,want):
     o=(bk&0x7f)*0x8000 if bk<0x80 else 0x200000+(bk-0x80)*0x8000
-    rom[o:o+0x8000]=b8(b*2)+b8(b*2+1)+b8(2)+b8(e)
+    if b<0: rom[o:o+0x8000]=STUB+b8(CF(e))+b8(e);pt[ES.index(e)*512+256:ES.index(e)*512+512]=bytes([bk])*256;continue
+    rom[o:o+0x8000]=b8(b*2)+b8(b*2+1)+b8(CF(e))+b8(e)
     pt[ES.index(e)*512+b]=bk
-for i,e in enumerate(ES):                   # the rest: same B half, else same E half
+for i,e in enumerate(ES):                   # the rest: same B half, else the fixed bank alone
     if e==3: continue
-    for b in range(512):
+    for b in range(MUS):
         if pt[i*512+b]: continue
-        q=[s for s,w in zip(slots,want) if w[0]==b and w[1]!=3] or [s for s,w in zip(slots,want) if w[1]==e]
-        u=use.get((b,e),(1,0))
-        if u[1] and not u[0]: q=[s for s,w in zip(slots,want) if w[1]==e]
-        if q: pt[i*512+b]=q[0]
+        same=[s for s,w in zip(slots,want) if w==(b,e)] or [s for s,w in zip(slots,want) if w[1]==e and w[0]>=0]
+        if same: pt[i*512+b]=same[0]
+print('slots used',len(want))
 # ---- graphics: one 4K bank after another, planes interleaved for the SNES
 for x in sorted(c4):
     if x*4096>=len(chr_):c4.discard(x)
-c4=sorted(c4);assert len(c4)<64
-cmap=bytearray(2304)
-for i,x in enumerate(c4,1):
-    cmap[x]=i;s=chr_[x*4096:x*4096+4096];t=bytearray(4096)
+c4=sorted(c4);
+assert len(c4)<=0x330
+for i,x in enumerate(c4):
+    rom[0x773000+x*2:0x773002+x*2]=struct.pack('<H',i|0x8000);s=chr_[x*4096:x*4096+4096];t=bytearray(4096)
     for k in range(256):
         for y in range(8):
             t[k*16+2*y]=s[k*16+y];t[k*16+2*y+1]=s[k*16+8+y]
     rom[0x400000+i*4096:0x401000+i*4096]=t
-for i,w in enumerate(win[:8]): rom[0x480000+i*8192:0x482000+i*8192]=b8(w)
-print('graphic banks',len(c4),'window banks',win)
-assert len(win)<=8
+win=[w for w in win if w<1024]
+for i,w in enumerate(win):                  # 8K window banks fill the space below $F60000 downwards
+    q=0x1af-i;rom[0x400000+q*8192:0x402000+q*8192]=b8(w);rom[0x77e000+w*2:0x77e002+w*2]=struct.pack('<H',q|0x8000)
+assert len(c4)/2+len(win)<0x1af
+print('graphic banks',len(c4),'window banks',len(win))
+assert len(ES)<=80
+rom[0x774000:0x774000+len(pt)]=pt
+rom[0x77d000:0x77d400]=bytes(ES.index(e)*2 if e in ES else 0xff for e in EFAM)
 # ---- sound data for the S-CPU
 sys.path.insert(0,here);import snd
 img=snd.image();pit,pv,tv,nr,nv=snd.tables(float(os.environ.get('SFXGAIN','127')))
-for o,x in((0,img),(0x1000,pit),(0x2000,pv),(0x2010,nr),(0x2020,nv),(0x2120,bytes(snd.LEN))): rom[0x470000+o:0x470000+o+len(x)]=x
+for o,x in((0,img),(0x1000,pit),(0x2000,pv),(0x2010,nr),(0x2020,nv),(0x2120,bytes(snd.LEN))): rom[0x770000+o:0x770000+o+len(x)]=x
 SND=f"SPCLEN={len(img)}\nTRIVOL={tv}\nMSUVOL={os.environ.get('MSUVOL','255')}\nSPVOL={os.environ.get('SPVOL','44')}\n"
+if os.environ.get('AUTOPLAY'): x=open(os.environ['AUTOPLAY'],'rb').read()[:65536];rom[0x760000:0x760000+len(x)]=x
 # ---- generated assembly
 OP={0x8d:'sta',0x8e:'stx',0x8c:'sty',0x9d:'sta',0x99:'sta',0x91:'sta',0x81:'sta'}
 def alu(op):
@@ -144,7 +175,9 @@ def alu(op):
     if lo==2:return ['asl','rol','lsr','ror','stx','ldx','dec','inc'][hi]
     return ['','bit','','','sty','ldy','cpy','cpx'][hi]
 L=['sigtab:']+[f'  .addr s{i}' for i in range(len(sigs))]
-for (op,m,h),i in sigs.items():
+for k,i in sigs.items():
+    if k=='tick':L+=[f's{i}:','  A8','  lda 1,s','  jsr music_tick','  jmp trap_exit'];continue
+    op,m,h=k
     o=alu(op);L+=[f's{i}: ; {o} {m} {h:02x}','  .a16','  .i16']
     if m in('abs','abx','aby'):
         L+=['  lda 3,s','  inc a','  sta 3,s','  lda SIG+1','  and #$ff',f'  ora #${h:02x}00']
@@ -171,8 +204,7 @@ rv={0x60:0x66,0x62:0xff,0x80:0x5e,0x81:1,0x90:0xff,0x91:0xff,0xc2:0xcf,0xc3:0xd6
 pal=json.load(open(trd+'/pal.json'))
 def c15(c):return (c&255)*31//255|((c>>8&255)*31+127)//255<<5|((c>>16&255)*31+127)//255<<10
 def by(n,b):return n+':\n'+'\n'.join('  .byte '+','.join(map(str,b[i:i+32])) for i in range(0,len(b),32))+'\n'
-wl=(win+[0xffff]*8)[:8]
-open(gen+'/tables.inc','w').write(SND+f'ECOUNT={len(ES)}\nCMAPN=2304\nelist: .word {",".join(map(str,ES))}\nwinlist: .word {",".join(map(str,wl))}\nw41tab: .addr '+'\n .addr '.join(w[i] for i in range(256))+'\n'+by('r41val',[rv.get(i,0) for i in range(256)])+'nespal: .word '+','.join(str(c15(c)) for c in pal)+'\n'+by('cmap',cmap)+by('pairtab',pt))
+open(gen+'/tables.inc','w').write(SND+f'ECOUNT={len(ES)}\nCMAPN=2304\nelist: .word {",".join(map(str,ES))}\nw41tab: .addr '+'\n .addr '.join(w[i] for i in range(256))+'\n'+by('r41val',[rv.get(i,0) for i in range(256)])+'nespal: .word '+','.join(str(c15(c)) for c in pal)+'\n')
 subprocess.check_call([CA+'ca65',*os.environ.get('ASFLAGS','').split(),'-I',gen,'-I',src,'-o',gen+'/engine.o','-l',gen+'/engine.lst',src+'/engine.s'])
 subprocess.check_call([CA+'ld65','-C',src+'/rom.cfg','-o',gen+'/engine.bin','-m',gen+'/map.txt',gen+'/engine.o'])
 rom[0:0x8000]=open(gen+'/engine.bin','rb').read()

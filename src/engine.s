@@ -41,13 +41,13 @@ reset:
   lda #$20          ; hold SA-1 in reset
   sta $2200
   stz $2201
-  lda #$80
-  sta $2220         ; block 0 at 00-1F / C0-CF
-  lda #$81
+  lda #4            ; C0-FF = megabytes 5-8 (graphics, tables); 00-3F, 80-BF stay on 1-4
+  sta $2220
+  inc a
   sta $2221
-  lda #$82
+  inc a
   sta $2222
-  lda #$04          ; F0-FF = fifth megabyte (graphics, tables); A0-BF stays on the fourth
+  inc a
   sta $2223
   stz $2224
   lda #$80
@@ -557,8 +557,8 @@ sa1_reset:
   stx WTAG
   stx WTAG+2
   stx WTAG+4
+  stx WTAG+6
   inx
-  stx WNEXT
   stx BN
   dex
   stx B
@@ -770,9 +770,23 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   lda #$41
   pha
   plb
+  A16
+  ldx #$3e
+: lda f:$000700,x
+  sta CSAVE,x
+  dex
+  dex
+  bpl :-
+  A8
   jsr convert
   rep #$30
   .a16
+  ldx #$3e
+: lda CSAVE,x
+  sta f:$000700,x
+  dex
+  dex
+  bpl :-
   lda #0
   tcd
   plb
@@ -797,24 +811,19 @@ bankset:
   cpy E
   beq @r
 @go:
+  ldx EN
+  cpx #1024
+  bcs @miss
+  lda f:ETAB,x      ; every copy of a fixed bank -> the one in this ROM
+  bmi @miss
   A16
-  lda EN
-  ldx #0
-: cmp f:elist,x
-  beq @hit
-  inx
-  inx
-  cpx #ECOUNT*2
-  bne :-
-  bra @miss
-@hit:
-  txa
+  and #$ff
   xba               ; index*2*256 = index*512
   clc
   adc BN
   tax
   A8
-  lda f:pairtab,x
+  lda f:PAIRTAB,x
   beq @miss
   sta CURB
   sta EXITV+2
@@ -849,59 +858,103 @@ winset:
   .a8
   .i16
   lda f:REG41+6
-  bmi @ram
+  bpl *+5
+  jmp @ram
   xba
   lda f:REG41+$16
   A16
   ldx #0
 : cmp WTAG,x
-  beq @hit
+  bne *+5
+  jmp @hit
   inx
   inx
-  cpx #6
+  cpx #8
   bne :-
-  ldx #0
-: cmp f:winlist,x
-  beq @load
-  inx
-  inx
-  cpx #16
-  bne :-
+  asl
+  tax
+  lsr
+  cpx #2048
+  bcs @none
+  pha
+  lda f:WINMAP,x
+  bne @load
+  pla
+@none:
   inc WMISS
   A8
   rts
-@load:              ; copy the 8K bank from ROM into the next window block
+@load:              ; SA-1 DMA copies the 8K bank into the next window block
   .a16
-  ldy WNEXT
-  sta WTAG,y
-  phy
-  txa
-  xba
-  asl
-  asl
-  asl
-  asl               ; index*2 -> *$2000
+  pha
+  lda f:WNEXT
   tax
-  tya
+  pla
+  and #7            ; position in 8K units
   xba
   asl
   asl
   asl
   asl
-  adc #$4000
-  tay
-  phb
-  lda #$1fff
-  mvn #$f8,#$40
-  plb
+  asl
+  sta EA
+  lda f:WNEXT
+  tax
+  lda 1,s
+  phx
+  asl
+  tax
+  lda f:WINMAP,x
+  and #$7fff
+  lsr
+  lsr
+  lsr
+  clc
+  adc #$c0
+  sta EA+2          ; also clears VAL's low byte, unused here
   plx
+  pla
+  sta WTAG,x
+  A8
+  phb
+  lda #0
+  pha
+  plb
+  lda #$84
+  sta $2230
+  lda #$20
+  sta $220b
+  ldy EA
+  sty $2232
+  lda EA+2
+  sta $2234
+  ldy #$2000
+  sty $2238
+  txa
+  asl
+  asl
+  asl
+  asl
+  clc
+  adc #$40          ; block address high byte
+  xba
+  lda #0
+  tay
+  sty $2235
+  stz $2237         ; start
+: lda $2301
+  and #$20
+  beq :-
+  lda #$20
+  sta $220b
+  stz $2230
+  plb
+  A16
   txa
   inc a
   inc a
-  cmp #6
-  bne :+
-  lda #0
-: sta WNEXT
+  and #7
+  sta f:WNEXT
 @hit:
   txa
   lsr
@@ -963,9 +1016,11 @@ iow40:
   lda VAL
   ldx EA
   cpx #$4014
-  beq oamdma
+  bne *+5
+  jmp oamdma
   cpx #$4016
-  beq @joy
+  bne *+5
+  jmp @joy
   cpx #$4018
   bcs @r
   ldy B             ; song drivers and data ($0100 up): already in the MSU track
@@ -981,10 +1036,42 @@ iow40:
   jmp own
 @joy:
   lsr
+  bcc @jr
+.ifdef AUTOPLAY     ; test builds: one recorded pad word per strobe
+  A16
+  lda f:$41b210
+  tax
+  inc a
+  inc a
+  sta f:$41b210
+  lda f:$f60000,x
+  sta EA
+  and #$ff00
+  sta JOYSH
+  A8
+  lda EA
+  lsr
   bcc :+
+  ldy $74           ; Richter
+  beq :+
+  lda #50
+  sta $74
+: lda EA
+  and #2
+  beq :+
+  lda $05e1         ; boss
+  cmp #2
+  bcc :+
+  cmp #25
+  bcs :+
+  lda #1
+  sta $05e1
+: rts
+.endif
   ldy PADRAW
   sty JOYSH
-: rts
+@jr:
+  rts
 
 own:                ; A = who drives the channel now
   cpx #$4010
@@ -1059,6 +1146,26 @@ w4152: stz SLEN
 w4180: ldx B
   stx SONGB
   inc TICKS
+  rts
+; the game's call to the song player: A = channels that an effect holds
+music_tick:
+  .a8
+  .i16
+  sta VAL
+  ldx B
+  stx SONGB
+  inc TICKS
+  ldx #0
+: lda #0
+  lsr VAL
+  rol a
+  sta f:OWN40,x
+  inx
+  inx
+  inx
+  inx
+  cpx #16
+  bne :-
   rts
 w4181: lda #1
   sta SONGF
@@ -1286,7 +1393,8 @@ ior:
 @r40:
   lda EA
   cmp #$16
-  beq @joy
+  bne *+5
+  jmp @joy
   cmp #$17
   beq @j2
   cmp #$18

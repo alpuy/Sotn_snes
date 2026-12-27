@@ -7,6 +7,10 @@ convert:
   rts               ; last picture not shown yet
 : A16
   inc z:<FRAMEC
+  lda z:<FRAMEC
+  and #$ff
+  bne *+4
+  inc z:<FRAMEC     ; low byte 0 means "not in use" in IUSE
   lda #300
   sta z:BUDG
   A8
@@ -102,14 +106,21 @@ key_setup:
   A16
   pha
   phx
+  pha
+  txa
+  asl
+  tax
+  pla
+  sta RK,x
   lsr
   lsr
-  cmp #CMAPN
-  bcc :+
-  lda #0
-: tax
+  tax
   A8
-  lda f:cmap,x
+  jsr getidx
+  tax
+  lda z:<FRAMEC
+  sta IUSE,x        ; in use for the whole picture
+  txa
   plx
   sta z:T0+1
   stz z:T0
@@ -141,14 +152,129 @@ key_setup:
 : A16
   ldx #0
 : lda SPK,y
-  sta z:BGK,x
-  iny
+  sta a:BGK,x
+  lda RK,y
+  cmp BGR,x
+  beq :+
+  sta BGR,x
+  inc BGGEN
+: iny
   iny
   inx
   inx
   cpx #8
-  bne :-
+  bne :--
   A8
+  rts
+
+; X = 4K graphics bank -> A = active index (0: not in this ROM). Keeps Y; X lost
+getidx:
+  .a8
+  cpx #CMAPN
+  bcs @none
+  lda DYN,x
+  beq @new
+  rts
+@none:
+  .a8
+  lda #0
+  rts
+@new:
+  A16
+  txa
+  sta z:WANT
+  asl
+  tax
+  lda f:CPOS,x
+  A8
+  beq @none
+  phy
+  ldx INEXT
+@l:                 ; oldest index that the pattern slots do not use now
+  inx
+  cpx #NIDX
+  bcc :+
+  ldx #1
+: lda IUSE,x
+  cmp z:<FRAMEC
+  beq @l
+  stx INEXT
+  stz IUSE,x
+  A16
+  stx z:VICT
+  txa
+  asl
+  tay
+  ldx RBN,y
+  beq @fresh
+  dex
+  A8
+  stz DYN,x
+  A16
+  phy
+  tya               ; forget the tiles of the old bank
+  xba
+  tax
+  ldy #64
+  lda #0
+: sta f:TMAPT,x
+  sta f:TMAPT+2,x
+  sta f:TMAPT+4,x
+  sta f:TMAPT+6,x
+  txa
+  clc
+  adc #8
+  tax
+  lda #0
+  dey
+  bne :-
+  lda 1,s
+  xba
+  lsr
+  lsr
+  tax
+  ldy #16
+: stz SMAP,x
+  stz SMAP+2,x
+  stz SMAP+4,x
+  stz SMAP+6,x
+  txa
+  clc
+  adc #8
+  tax
+  dey
+  bne :-
+  ply
+@fresh:
+  .a16
+  lda z:WANT
+  inc a
+  sta RBN,y
+  dec a
+  asl
+  tax
+  lda f:CPOS,x
+  and #$7fff
+  pha
+  lsr
+  lsr
+  lsr
+  lsr
+  clc
+  adc #$c0
+  sta RBB,y
+  pla
+  xba
+  asl
+  asl
+  asl
+  asl
+  sta RBA,y
+  ldx z:WANT
+  A8
+  lda z:VICT
+  sta DYN,x
+  ply
   rts
 
 ; page P/2: pointers. Carry set = nothing to show
@@ -237,13 +363,7 @@ page_setup:
   sta z:PEX
   lda #1
   sta z:NOEXT
-  lda z:BGK
-  asl
-  eor z:BGK+2
-  asl
-  eor z:BGK+4
-  asl
-  eor z:BGK+6
+  lda BGGEN
   and #$7fff
   pha
   jsr attr_expand
@@ -253,11 +373,11 @@ page_setup:
   .a16
   ldx z:P
   eor z:PNT
-  cmp z:MODEK,x
+  cmp a:MODEK,x
   beq @same
-  sta z:MODEK,x
+  sta a:MODEK,x
   ; whole page must be rebuilt: make the remembered name table differ
-  stz z:RES0,x
+  stz a:RES0,x
   ldy #0
 : lda [PNT],y
   eor #$ffff
@@ -351,7 +471,7 @@ attr_expand:
 page_scan:
   .a8
   ldx z:P
-  ldy z:RES0,x
+  ldy a:RES0,x
   A16
 @l:
   lda [PNT],y
@@ -366,7 +486,7 @@ page_scan:
   cpy z:IEND
   bne @l
   ldx z:P
-  stz z:RES0,x
+  stz a:RES0,x
   A8
   rts
 @diff:
@@ -384,7 +504,7 @@ page_scan:
 @stop:
   ldx z:P           ; continue here next frame
   tya
-  sta z:RES0,x
+  sta a:RES0,x
   A8
   lda #1
   sta z:<BUSY
@@ -419,7 +539,7 @@ cell:
   ora z:UPPER
   tax
   A8
-  lda f:cmap,x
+  jsr getidx
   xba
   lda z:NTV
   A16
@@ -438,7 +558,7 @@ cell:
   tax
   lda z:NTV
   and #$3f
-  ora z:BGK,x
+  ora a:BGK,x
 @k:
   .a16
   sta z:KEY
@@ -518,8 +638,12 @@ alloc:
   phx
   asl
   tax
+  lda f:TMAPT,x     ; the entry may belong to a newer bank by now
+  cmp 1,s
+  bne @keep
   lda #0
   sta f:TMAPT,x
+@keep:
   plx
 : lda z:KEY
   sta OWNER,x
@@ -539,22 +663,23 @@ alloc:
 ; A = key, T1 = vram word address
 tq_put:
   .a16
-  ldx z:<TQW
+  phy
   pha
-  asl
-  asl
-  asl
-  asl
-  sta f:TQ,x
-  pla
   xba
-  lsr
-  lsr
-  lsr
-  lsr
-  and #$0f
-  ora #$f0
+  and #$ff
+  asl
+  tay
+  ldx z:<TQW
+  lda RBB,y
   sta f:TQ+2,x
+  pla
+  and #$ff
+  asl
+  asl
+  asl
+  asl
+  ora RBA,y
+  sta f:TQ,x
   lda z:T1
   sta f:TQ+4,x
   txa
@@ -562,6 +687,7 @@ tq_put:
   adc #8
   and #TQMASK
   sta z:<TQW
+  ply
   rts
 
 palette:
@@ -792,6 +918,9 @@ oalloc:             ; KEY -> A = pair slot
   phx
   tax
   A8
+  lda SMAP,x
+  cmp 1,s
+  bne *+5
   stz SMAP,x
   A16
   plx
