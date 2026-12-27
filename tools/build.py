@@ -83,17 +83,61 @@ for q in todo:
         tmp.add(x);st+=succ(x)
     if ok:code|=tmp
     else:bad.add(q)
+# ---- routines no run has reached: they start after the end of another one. Data must not be taken for code, so
+# the whole routine has to decode, no path may enter the middle of a known instruction, every hardware address has to be
+# a real one, and it has to use the known program (calls into it) or the hardware.
+def hw(a): return a in range(0x2000,0x2008) or 0x4000<=a<=0x4017 or 0x4100<=a<=0x41ff or 0x4c00<=a<0x6000 or 0x4800<=a<0x4900
+inner={p+k for p in code for k in range(1,LEN[mode(org[p])])}
+def guess(q,least):
+    tmp=set();st=[q];ev=0
+    while st:
+        x=st.pop()
+        if x in tmp:continue
+        if x in code:ev+=1;continue
+        if x>=PRG or x in inner or not legal(org[x]) or len(tmp)>1500:return None
+        op=org[x];m=mode(op);l=LEN[m];a=org[x+1]|org[x+2]<<8
+        if l==3 and op not in(0x20,0x4c,0x6c) and 0x2000<=a<0x6000:
+            if not hw(a):return None
+            ev+=1
+        if op in(0x20,0x4c):
+            if a<0x700 or 0x740<=a<0x6000:return None
+            t=target(x,a)
+            if t and all(y in code for y in t):ev+=2
+        tmp.add(x);st+=succ(x)
+    if any(x+k in tmp for x in tmp for k in range(1,LEN[mode(org[x])])):return None
+    return tmp if ev>=least and len(tmp)>=4 else None
+code0=set(code);seen0=len(code);tried=set();progs={p>>14 for p in code};end={0x60:1,0x40:1,0x4c:3,0x6c:3}
+for turn in range(40):
+    seeds=[(p+end[org[p]],2) for p in code if org[p] in end]
+    if turn==0:seeds+=[(p+1,5) for b in progs for p in range(b<<14,(b+1)<<14) if org[p]==0x60]
+    k=0
+    for q,l in sorted(set(seeds)):
+        if q in code or (q,l) in tried or q>=PRG:continue
+        tried.add((q,l));g=guess(q,l)
+        if g:code|=g;inner|={p+k for p in g for k in range(1,LEN[mode(org[p])])};k+=1
+    if not k and turn:break
+print('routines never run: instructions added',len(code)-seen0)
 # ---- patch
 sigs={}
 def sig(k):
+    if len(sigs)==253: sigs.update({'ext0':253,'ext1':254,'ext2':255})
     return sigs.setdefault(k,len(sigs))
-n=0
-for p in sorted(code):
+sig('tick');sig((0x8d,'abs',0x41));n=0
+for p in ind: 
+    if p in code: sig((org[p],mode(org[p]),org[p+1]))
+exts={}             # signatures 253-255: the low byte is the number of a (signature, low byte) pair. For code no run has reached
+def put(k,lo):
+    i=sig(k)
+    if i<253:return bytes([2,i,lo])
+    e=exts.setdefault((i,lo),len(exts));assert e<768;return bytes([2,253+(e>>8),e&255])
+los=collections.defaultdict(set)
+for p in code: los[org[p],org[p+2]].add(org[p+1])
+for p in sorted(code,key=lambda p:(p not in traced,p not in code0,-len(los[org[p],org[p+2]]),p)):
     op=org[p];m=mode(op)
     if LEN[m]==3 and op not in(0x20,0x4c,0x6c):
         a=org[p+1]|org[p+2]<<8
         if 0x2000<=a<0x6000:
-            prg[p]=0x02;prg[p+1]=sig((op,m,a>>8));prg[p+2]=a&255;n+=1
+            prg[p:p+3]=put((op,m,a>>8),a&255);n+=1
     elif p in ind:
         prg[p]=0x02;prg[p+1]=sig((op,m,org[p+1]));n+=1
 # bank-switch helpers the game copies to RAM $0700
@@ -161,7 +205,7 @@ for x in re.finditer(rb'(?<!\x68)\x85\xa5(\x09\x20)?\x8d\x18\x41\xa5\xa5\x60',or
     prg[x.start():x.start()+7]=bytes([0xee,0x7c,0x07,0x5c,3 if x[1] else 0,0x80,0])   # INC INTRAP must run before leaving the bank: E mode interrupts do not save it
     print('bank helper',x.start()>>13)
 print('code',len(traced),'->',len(code),'rejected paths',len(bad),'sites',n,'ram helpers',k,'signatures',len(sigs))
-assert len(sigs)<=256
+print("pairs of the long signatures",len(exts))
 # ---- program banks
 # One 32K bank holds {B16K, C, E8K}. Combinations the game only passes through
 # share a bank with the right half that it does use.
@@ -207,7 +251,7 @@ def near(seen,n):
     seen=[x for x in seen if x>=0];return sorted((x for x in range(n) if x not in seen),key=lambda x:min(abs(x-y) for y in seen))
 seen4=len(c4);seenw=len(win);wide=[w for w in near(win,1024) if min(abs(w-y) for y in win if y>=0)<=6 and len(set(b8(w)))>1]
 win+=wide[:max(0,min(100,0x1ae-(len(c4)+1)//2)-len(win))]
-order=sorted(c4)+near(c4,len(chr_)//4096);room=min(0x330,2*(0x1ae-len(win)));idx={};c4=[];full={}
+order=sorted(c4)+near(c4,len(chr_)//4096);fslot=[k for k in slots[len(want):] if k>=0x80];big=min(0x330,2*(0x1ae-len(win)));room=big+8*len(fslot);idx={};c4=[];full={}
 for x in order:
     s=chr_[x*4096:x*4096+4096]
     if s not in idx:
@@ -215,20 +259,24 @@ for x in order:
             assert len(full)>=seen4,'the graphics that were seen do not fit';continue
         idx[s]=len(c4);c4.append(x)
     full[x]=idx[s]
-for x,i in full.items(): rom[0x773000+x*2:0x773002+x*2]=struct.pack('<H',i|0x8000)
+def c4at(i):   # (ROM offset, word for the table) of stored bank i: megabytes 5-8, then the 32K banks without a program
+    if i<big:return 0x400000+i*4096,0xc000+(i>>4<<8)|(i&15)<<4
+    k,j=fslot[i-big>>3],i-big&7;return 0x200000+(k-0x80)*0x8000+j*4096,k<<8|0x80|j<<4
+for x,i in full.items(): rom[0x773000+x*2:0x773002+x*2]=struct.pack('<H',c4at(i)[1])
 for i,x in enumerate(c4):
     s=chr_[x*4096:x*4096+4096];t=bytearray(4096)
     for k in range(256):
         for y in range(8):
             t[k*16+2*y]=s[k*16+y];t[k*16+2*y+1]=s[k*16+8+y]
-    rom[0x400000+i*4096:0x401000+i*4096]=t
+    o=c4at(i)[0];rom[o:o+4096]=t
 for i,w in enumerate(win):                  # 8K window banks fill the space below $F60000 downwards
     q=0x1af-i;rom[0x400000+q*8192:0x402000+q*8192]=b8(w);rom[0x77e000+w*2:0x77e002+w*2]=struct.pack('<H',q|0x8000)
-assert len(c4)/2+len(win)<0x1af
+assert min(len(c4),big)/2+len(win)<0x1af
 print('graphic banks',seen4,'seen,',len(full),'reachable in',len(c4),'| window banks',seenw,'seen,',len(win),'stored')
 assert len(ES)<=80
 rom[0x774000:0x774000+len(pt)]=pt
 rom[0x77d000:0x77d400]=bytes(ES.index(e)*2 if e in ES else 0xff for e in EFAM)
+for (i,lo),k in exts.items(): rom[0x77d400+k*4:0x77d404+k*4]=struct.pack('<HH',2*i,lo)
 # ---- sound data for the S-CPU
 sys.path.insert(0,here);import snd
 img=snd.image();pit,pv,tv,nr,nv=snd.tables(float(os.environ.get('SFXGAIN','127')))
@@ -244,17 +292,23 @@ def alu(op):
     return ['','bit','','','sty','ldy','cpy','cpx'][hi]
 L=['sigtab:']+[f'  .addr s{i}' for i in range(len(sigs))]
 for k,i in sigs.items():
+    if isinstance(k,str) and k[:3]=='ext':
+        n=int(k[3]);L+=[f's{253+n}:','  .a16','  .i16',f'  ldx #{n}*1024','  jmp s_ext']
+        if n==2:L+=['  .a16','  .i16','s_eax:','  lda SVX','  bra :+','s_eay:','  lda SVY','  bra :+','s_eas:','  lda #0',':','  and #$ff','  stx EA','  clc','  adc EA','  sta EA','  lda 5,s','  inc a','  sta 5,s','  lda SIG+1','  and #$ff','  clc','  adc EA','  sta EA','  A8','  rts','  .a16','s_ext:','  stx EA','  lda SIG+1','  and #$ff','  asl','  asl','  adc EA','  tax','  A8','  lda f:$f7d400+2,x','  sta SIG+1','  A16','  lda f:$f7d400,x','  tax','  jmp (sigtab,x)',]
+        continue
     if k=='tick':L+=[f's{i}:','  A8','  lda 1,s','  jsr music_tick','  jmp trap_exit'];continue
     op,m,h=k
     o=alu(op);L+=[f's{i}: ; {o} {m} {h:02x}','  .a16','  .i16']
     if m in('abs','abx','aby'):
-        L+=['  lda 3,s','  inc a','  sta 3,s','  lda SIG+1','  and #$ff',f'  ora #${h:02x}00']
+        if i>255: L+=[f'  ldx #${h:02x}00','  jsr s_ea'+m[2],'  .a8']    # the rare ones share code
+        else: L+=['  lda 3,s','  inc a','  sta 3,s','  lda SIG+1','  and #$ff',f'  ora #${h:02x}00']
     elif m=='izy':L+=[f'  lda a:${h:02x}']
     elif m=='izx':L+=['  lda SVX','  clc',f'  adc #${h:02x}','  and #$ff','  tax','  lda a:$0000,x']
     else: raise SystemExit(f'mode {m}')
-    if m=='abx':L+=['  sta EA','  lda SVX','  and #$ff','  clc','  adc EA']
-    if m in('aby','izy'):L+=['  sta EA','  lda SVY','  and #$ff','  clc','  adc EA']
-    L+=['  sta EA','  A8']
+    if i<=255 or m not in('abs','abx','aby'):
+        if m=='abx':L+=['  sta EA','  lda SVX','  and #$ff','  clc','  adc EA']
+        if m in('aby','izy'):L+=['  sta EA','  lda SVY','  and #$ff','  clc','  adc EA']
+        L+=['  sta EA','  A8']
     if o in('sta','stx','sty'):
         if op==0x8d and h==0x41:
             L+=['  lda EA','  cmp #$18','  bne :+','  lda 1,s','  cmp BN','  bne :+','  jmp trap_exit',':']

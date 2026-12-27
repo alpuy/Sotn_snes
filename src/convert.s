@@ -457,22 +457,13 @@ newidx:
   dec a
   asl
   tax
-  lda f:CPOS,x
-  and #$7fff
+  lda f:CPOS,x      ; bank, high byte of the address
   pha
-  lsr
-  lsr
-  lsr
-  lsr
-  clc
-  adc #$c0
+  xba
   sta RBB,y
   pla
   xba
-  asl
-  asl
-  asl
-  asl
+  and #$ff00
   sta RBA,y
   ldx z:WANT
   bmi :+
@@ -1174,7 +1165,7 @@ tq_put:
   and #$ff
   asl
   asl
-  adc #.loword(mvtab)-$c0*4-1
+  adc #.loword(mvtab)-$80*4-1
   tay
   pla
   and #$ff
@@ -1218,8 +1209,8 @@ tq_put:
   lda #15
   rts
 mvtab:              ; block moves from each graphics bank
-.repeat 64,I
-  .byte $54,$41,$c0+I,$60
+.repeat 128,I
+  .byte $54,$41,$80+I,$60
 .endrepeat
 
 ; A = free bytes of the ring
