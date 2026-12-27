@@ -93,7 +93,7 @@ convert:
   stx a:RES0+4
 @scan:
   A16
-  stz ROWN
+  stz z:ROWN
   A8
   jsr page_scan
   A16
@@ -477,6 +477,8 @@ page_setup:
   lda f:pg_sl,x
   sta z:SLTB
   stz z:POOL
+  lda #$ffff
+  sta z:CEX
   cpx #4
   bne :+
   lda #$0800
@@ -805,68 +807,42 @@ page_scan:
   sta z:<DIRTY
   rts
 
-; one cell, Y = index
+; one cell, Y = index. A8. Hot: up to 200 calls per picture
 cell:
   .a8
-  lda [PNT],y
-  sta z:NTV
-  cmp [PLN],y
-  bne @go
   lda [PEX],y
   cmp [PLE],y
   bne @go
+  lda [PNT],y
+  cmp [PLN],y
+  bne @go
   rts
 @go:
-  lda z:NTV
-  sta [PLN],y
   lda [PEX],y
   sta [PLE],y
-  sta z:EXV
-  sty z:IDX
-  ; --- tile key
-  lda z:NOEXT
-  bne @ne
-  lda z:EXV
-  and #$3f
-  A16
-  and #$ff
-  ora z:UPPER
-  tax
-  A8
-  lda z:P
-  cmp #4
+  cmp z:CEX
   beq :+
-  jsr getidx
-  bra :++
-: jsr getidx2
-: xba
-  lda z:NTV
-  A16
-  bra @k
-@ne:
-  .a8
-  lda z:NTV
-  lsr
-  lsr
-  lsr
-  lsr
-  lsr
-  and #6
+@nx:
+  jmp @newex
+: cmp #$ff          ; (also what a new page starts with)
+  beq @nx
+@cached:
+  lda [PNT],y
+  sta [PLN],y
+  sty z:IDX
+  ldx z:NOEXT
+  bne @ne
   A16
   and #$ff
-  tax
-  lda z:NTV
-  and #$3f
-  ora a:BGK,x
+  ora z:KEYH
 @k:
   .a16
   sta z:KEY
-  ; --- release the old tile
-  lda z:IDX
+  tya
   asl
-  clc
   adc z:SLTB
   tay
+  ; --- release the old tile
   lda a:$0000,y     ; the map word as it is in VRAM
   and #$03ff
   asl
@@ -875,10 +851,7 @@ cell:
   dec REFS,x        ; (slots 0 and 1024 are never given out)
   lda z:KEY
   cmp #$0100
-  bcs @real
-  lda #0            ; graphics bank not in this ROM: blank
-  bra @have
-@real:
+  bcc @blank
   asl
   tax
   lda f:TMAPT,x
@@ -890,48 +863,91 @@ cell:
   inc REFS,x
   lsr
   and #$03ff
-  sta z:SLOT
-  lda z:EXV
+  ora z:CATT
+  sta a:$0000,y
+  ; --- one or two cells of a row go to VRAM alone, more as a whole row by DMA
+  ldy z:IDX
+  tya
+  and #$ffe0
+  cmp z:ROWI
+  bne @newrow
+@row:
+  ldx z:ROWN
+  inx
+  stx z:ROWN
+  cpx #3
+  bcs :+
+  sty CELL2
+  dex
+  bne :+
+  sty CELL1
+: A8
+  rts
+@blank:             ; graphics bank not in this ROM
+  .a16
+  lda #0
+  bra @have
+@newrow:
+  .a16
+  pha
+  jsr rowflush
+  pla
+  sta z:ROWI
+  ldy z:IDX
+  bra @row
+@ne:                ; no BG-Ext: the pattern slots give the bank
+  .a8
+  lsr
+  lsr
+  lsr
+  lsr
+  lsr
+  and #6
+  A16
+  and #$ff
+  tax
+  lda [PNT],y
+  and #$3f
+  ora a:BGK,x
+  bra @k
+@newex:
+  .a8
+  sta z:CEX
+  stz z:CEX+1
+  A16
+  lda z:CEX
   and #$c0
   asl
   asl
   asl
   asl
-  ora z:SLOT
-  sta a:$0000,y
-  ; --- one or two cells of a row go to VRAM alone, more as a whole row by DMA
-  lda z:IDX
-  and #$ffe0
-  cmp ROWI
-  beq :+
-  jsr rowflush
-  lda z:IDX
-  and #$ffe0
-  sta ROWI
-: lda ROWN
-  inc a
-  sta ROWN
-  cmp #2
-  beq @two
-  bcs @out
-  lda z:IDX
-  sta CELL1
-  bra @out
-@two:
-  lda z:IDX
-  sta CELL2
-@out:
+  sta z:CATT
+  lda z:NOEXT
+  bne @ex_done
+  lda z:CEX
+  and #$3f
+  ora z:UPPER
+  tax
   A8
-  ldy z:IDX
-  rts
+  lda z:P
+  cmp #4
+  beq :+
+  jsr getidx
+  bra :++
+: jsr getidx2
+: sta z:KEYH+1
+  stz z:KEYH
+@ex_done:
+  A8
+  jmp @cached
 
 ; what changed in row ROWI -> entries for the S-CPU: VRAM address, map word; or
 ; VRAM address | $8000, address of the 32 map words in bank $41
 rowflush:
   .a16
-  lda ROWN
+  lda z:ROWN
   beq @r
-  stz ROWN
+  stz z:ROWN
   ldx z:<MQW
   cmp #3
   bcs @row
@@ -944,12 +960,12 @@ rowflush:
   jsr @put
   bra @w
 @row:
-  lda ROWI
+  lda z:ROWI
   ora #$8000
   clc
   adc z:MAPV
   sta f:MQ,x
-  lda ROWI
+  lda z:ROWI
   asl
   adc z:SLTB
   sta f:MQ+2,x
