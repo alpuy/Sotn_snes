@@ -226,8 +226,16 @@ frame:
   bcc @irq
 @noirq:
   mark 4
+@nmi:               ; the picture is complete when the game's vblank handler ends
+  lda IR+NMIACK
+  bne @busy
+  lda IR+INNMI
+  beq @conv
+@busy:
   ldx #100
-  jsr w_line
+  jsr w_past
+  bcc @nmi
+@conv:
   mark 5
   lda #$12          ; message 2: convert the picture
   jsr w_send
@@ -347,6 +355,12 @@ w_line:             ; wait for scanline X of the picture
 w_upload:
   lda IR+FRDY
   bne :+
+  lda IR+CONVB      ; a conversion that ends a little late still makes this vblank
+  beq @miss
+  ldx #238
+  jsr w_past
+  bcc w_upload
+@miss:
   rts
 : lda IR+OMASK
   and #$18
@@ -722,6 +736,7 @@ sa1_reset:
   stx NMIRET+2
   stz INNMI
   stz VREQ
+  stz CONVB
   lda #$d4
   sta VSTAT
   ldx #$ffff
@@ -972,7 +987,12 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   dex
   bpl :-
   A8
+  lda #1
+  sta f:CONVB
   jsr convert
+  A8
+  lda #0
+  sta f:CONVB
   rep #$30
   .a16
   ldx #$3e

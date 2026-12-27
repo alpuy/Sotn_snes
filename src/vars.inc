@@ -10,6 +10,7 @@ SVY     = $0754
 EA      = $0756          ; 3 bytes
 VAL     = $0759
 EXSTUB  = $0762          ; 14
+CONVB   = $07f7          ; 1 while convert runs
 ENTSTUB = $0770          ; 6: enters a handler of the game (E mode, in the game's bank)
 ENTP    = $0776          ; its address
 COPENT  = $075b          ; 7 (one byte after VAL is spare: some writes are 16-bit)
