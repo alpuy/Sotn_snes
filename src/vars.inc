@@ -62,7 +62,9 @@ OSPL0   = $07eb          ; layer split: first line, OSPLIT = line after the last
 INTRAP  = $077c          ; an NMI must wait: engine code is running
 PEND    = $077d          ; message of the waiting NMI
 RTIV    = $07f8
-NMIRET  = $07fb          ; 4: the game's NMI handler returns through this stub
+NMIRET  = $07a6          ; 7: the game's NMI handler returns through this stub
+STORYON = $05aa          ; variable of the game: not 0 while the text and the moon after Dracula run
+ZPSAVE  = $419b70        ; 11: $89-$93 of the main program while an NMI of that scene runs, then the flag
 INNMI   = $07ff          ; S at the entry of the running NMI handler, 0 = none
 PALNZ   = $9b5c          ; word: 0 = every colour is black
 WTAG    = $07ec          ; 4 words
@@ -162,6 +164,7 @@ W_FREE  = $0203
 W_PTICK = $0204
 W_T     = $0206
 W_LIDLE = $020b          ; the last map was converted while the game waited
+W_DARK  = $020c          ; pictures that may stay black after a blank
 W_ASK   = $020a          ; the map of this picture has been asked for
 W_TM    = $02b0          ; HDMA table
 W_VT    = $0220          ; scratch of the sound code

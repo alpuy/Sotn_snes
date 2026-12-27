@@ -118,31 +118,83 @@ def guess(q,least):
             if t and all(y in code for y in t):ev+=2
         tmp.add(x);st+=succ(x)
     if any(x+k in tmp for x in tmp for k in range(1,LEN[mode(org[x])])):return None
-    return tmp if ev>=least and len(tmp)>=4 else None
+    return tmp if ev>=least and (len(tmp)>=4 or not least) else None
+# Calls to another bank: LDA #bank, JSR $0700, then JSR/JMP to an address, or to a JMP (zp) whose pointer the caller filled in.
+def run(p,n):       # n instructions from p, by their length
+    o=[]
+    for _ in range(n):
+        o.append(p);p+=LEN[mode(org[p])]
+    return o
+def banks(p,b):     # the castle sets bit 5 of every bank number
+    e=EFAM[p>>13] if base(p)==0xe000 else None
+    if e==127:return [b|0x20]
+    if e==63:return [b]
+    fam={EFAM[x] for x in PB.get(p>>14,())}
+    return [b|0x20] if fam=={127} else [b] if fam=={63} else sorted({b,b|0x20})
+def farcalls():
+    out=set();helper={}
+    for p in [p for p in code if org[p]==0x20 and org[p+1]==0 and org[p+2]==7 and org[p-2]==0xa9]:
+        for x in run(p+3,6):
+            op=org[x];a=org[x+1]|org[x+2]<<8
+            if op in(0x20,0x4c):
+                if 0x8000<=a<0xc000:out|={b*0x4000+(a&0x3fff) for b in banks(p,org[p-1])}
+                else:
+                    for t in target(x,a):
+                        if org[t]==0x6c and org[t+2]==0:
+                            for h in(p-2,p-3):helper[h]=(org[t+1],banks(p,org[p-1]))
+                break
+            if op in(0x60,0x40,0x6c):break
+    for p in [p for p in code if org[p] in(0x20,0x4c)]:
+        for t in target(p,org[p+1]|org[p+2]<<8):
+            if t in helper:
+                z,bs=helper[t];v={}
+                for q in range(max(p-40,0),p-3):
+                    if q in code and org[q]==0xa9 and org[q+2]==0x85 and org[q+3] in(z,z+1):v[org[q+3]]=org[q+1]
+                if len(v)==2 and 0x80<=v[z+1]<0xc0:out|={b*0x4000+((v[z]|v[z+1]<<8)&0x3fff) for b in bs}
+    return out
 code0=set(code);seen0=len(code);tried=set();progs={p>>14 for p in code}|set(xtra);end={0x60:1,0x40:1,0x4c:3,0x6c:3}
 for turn in range(40):
     seeds=[(p+end[org[p]],2) for p in code if org[p] in end]
     if turn==0:seeds+=[(p+1,5) for b in progs for p in range(b<<14,(b+1)<<14) if org[p]==0x60]
+    far=farcalls();seeds+=[(q,0) for q in far]
     k=0
     for q,l in sorted(set(seeds)):
         if q in code or (q,l) in tried or q>=PRG:continue
         tried.add((q,l));g=guess(q,l)
         if g:code|=g;inner|={p+k for p in g for k in range(1,LEN[mode(org[p])])};k+=1
     if not k and turn:break
+print('calls to other banks',len(far),'not followed',sum(q not in code for q in far))
 print('routines never run: instructions added',len(code)-seen0)
+# ---- accesses through a pointer: a trace says which ones reach the hardware. For the ones no run has executed nobody knows,
+# so all of them are converted (the handler takes any address), and the stores that share the pointer with a known one.
+byb=collections.defaultdict(set)
+for p in ind:
+    if p in code:byb[p>>14].add(org[p+1])
+def page(p):        # high byte that the code before puts in the pointer
+    z=org[p+1]+1
+    for q in range(p-2,max(p-200,p&~0x1fff),-1):
+        if q in code and org[q]==0x85 and org[q+1]==z:
+            for r in range(q-1,q-12,-1):
+                if r in code and org[r]==0xa9:return org[r+1]
+    return 0
+k=0
+for p in sorted(code):
+    if p in ind or mode(org[p]) not in('izy','izx'):continue
+    if p not in traced or org[p] in(0x91,0x81) and (org[p+1] in byb[p>>14] or 0x20<=page(p)<0x60):ind[p]=1;k+=1
+print('pointer accesses converted without having seen them reach the hardware',k)
 # ---- patch
 sigs={}
 def sig(k):
-    if len(sigs)==253: sigs.update({'ext0':253,'ext1':254,'ext2':255})
+    if len(sigs)==252: sigs.update({f'ext{i}':252+i for i in range(4)})
     return sigs.setdefault(k,len(sigs))
 sig('tick');sig((0x8d,'abs',0x41));n=0
 for p in ind: 
     if p in code: sig((org[p],mode(org[p]),org[p+1]))
-exts={}             # signatures 253-255: the low byte is the number of a (signature, low byte) pair. For code no run has reached
+exts={}             # signatures 252-255: the low byte is the number of a (signature, low byte) pair. For code no run has reached
 def put(k,lo):
     i=sig(k)
-    if i<253:return bytes([2,i,lo])
-    e=exts.setdefault((i,lo),len(exts));assert e<768;return bytes([2,253+(e>>8),e&255])
+    if i<252:return bytes([2,i,lo])
+    e=exts.setdefault((i,lo),len(exts));assert e<1000;return bytes([2,252+(e>>8),e&255])
 los=collections.defaultdict(set)
 for p in code: los[org[p],org[p+2]].add(org[p+1])
 for p in sorted(code,key=lambda p:(p not in traced,p not in code0,-len(los[org[p],org[p+2]]),p)):
@@ -290,7 +342,7 @@ print('graphic banks',seen4,'seen,',len(full),'reachable in',len(c4),'| window b
 assert len(ES)<=80
 rom[0x774000:0x774000+len(pt)]=pt
 rom[0x77d000:0x77d400]=bytes(ES.index(e)*2 if e in ES else 0xff for e in EFAM)
-for (i,lo),k in exts.items(): rom[0x77d400+k*4:0x77d404+k*4]=struct.pack('<HH',2*i,lo)
+for (i,lo),k in exts.items(): rom[0x77f000+k*4:0x77f004+k*4]=struct.pack('<HH',2*i,lo)
 # ---- sound data for the S-CPU
 sys.path.insert(0,here);import snd
 img=snd.image();pit,pv,tv,nr,nv=snd.tables(float(os.environ.get('SFXGAIN','127')))
@@ -308,8 +360,8 @@ L=['sigtab:']+[f'  .addr s{i}' for i in range(len(sigs))]
 tails=set()
 for k,i in sigs.items():
     if isinstance(k,str) and k[:3]=='ext':
-        n=int(k[3]);L+=[f's{253+n}:','  .a16','  .i16',f'  ldx #{n}*1024','  jmp s_ext']
-        if n==2:L+=['  .a16','  .i16','s_eax:','  lda SVX','  bra :+','s_eay:','  lda SVY','  bra :+','s_eas:','  lda #0',':','  and #$ff','  stx EA','  clc','  adc EA','  sta EA','  lda 5,s','  inc a','  sta 5,s','  lda SIG+1','  and #$ff','  clc','  adc EA','  sta EA','  A8','  rts','  .a16','s_ext:','  stx EA','  lda SIG+1','  and #$ff','  asl','  asl','  adc EA','  tax','  A8','  lda f:$f7d400+2,x','  sta SIG+1','  A16','  lda f:$f7d400,x','  tax','  jmp (sigtab,x)',]
+        n=int(k[3]);L+=[f's{252+n}:','  .a16','  .i16',f'  ldx #{n}*1024','  jmp s_ext']
+        if n==3:L+=['  .a16','  .i16','s_eax:','  lda SVX','  bra :+','s_eay:','  lda SVY','  bra :+','s_eas:','  lda #0',':','  and #$ff','  stx EA','  clc','  adc EA','  sta EA','  lda 5,s','  inc a','  sta 5,s','  lda SIG+1','  and #$ff','  clc','  adc EA','  sta EA','  A8','  rts','  .a16','s_ext:','  stx EA','  lda SIG+1','  and #$ff','  asl','  asl','  adc EA','  tax','  A8','  lda f:$f7f000+2,x','  sta SIG+1','  A16','  lda f:$f7f000,x','  tax','  jmp (sigtab,x)',]
         continue
     if k=='tick':L+=[f's{i}:','  A8','  lda 1,s','  jsr music_tick','  jmp trap_exit'];continue
     op,m,h=k

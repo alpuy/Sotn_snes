@@ -1,7 +1,7 @@
 # pair.py n... : SNES frame | nearest NES | difference
 import sys,numpy as np,struct,os
 from PIL import Image
-os.chdir('/tmp/claude-0/s/608120521710/scratchpad/w');out=os.environ.get('OUT','snes.rgb')
+os.chdir(os.environ['W']);out=os.environ.get('OUT','snes.rgb')
 L={r[0]:r for r in np.load(out+'.npy')};R=np.memmap('ref.rgb','u1','r').reshape(-1,240,256,3);w,h=struct.unpack('<2i',open(out,'rb').read(8));S=np.memmap(out,'u1','r').reshape(-1,8+h*w*3)
 ns=list(map(int,sys.argv[1:]));im=Image.new('RGB',(256*len(ns),224*3))
 for i,n in enumerate(ns):

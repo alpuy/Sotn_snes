@@ -48,10 +48,21 @@ copia de cada una (`EFAM`, `canon`). Eso redujo la ROM de 127 huecos a 54. Al ga
 
 **Bancos de música (B ≥ $100).** Solo contienen un reproductor: `$8008` inicia y `$800B` avanza (A = canales ocupados por
 efectos). Se sustituyen por un banco con `COP 'tick'`. El número de banco identifica la canción, y **su byte
-bajo es el número de pista MSU-1**: `$10A` → `sotn-10.pcm`. Todos los bancos de canción empiezan por `MSTREAM1`; hay unas cien
-(`$100-$148` y `$160-$17C`), con variantes. Vistas hasta ahora: `$10A` portada, `$102` prólogo, `$116` combate, `$122` castillo,
-`$166` historia. `tools/song.mjs juego.nes 122 400 rec/22` toca una sin necesidad de llegar a ella jugando y encuentra el bucle
-exacto comparando lo que escribe el reproductor en cada paso; `tools/pcm.py rec salida` crea las pistas.
+bajo es el número de pista MSU-1**: `$10A` → `sotn-10.pcm`. Todos los bancos de canción empiezan por `MSTREAM1`; hay 203, pero
+el juego solo pide unas 48. Se encuentran buscando las llamadas a la rutina que inicia una canción (`85 90 8d 79 02`; en v0.874
+`$F82E` en el prólogo y `$F93A` en el castillo) y mirando qué carga en A:
+
+| Origen | Canciones |
+|---|---|
+| Prólogo, constantes | `02 0A 16` |
+| Castillo, constantes | `02 16 1C 24 25 26 27` |
+| Castillo, tabla de salas: banco `$73`, `$BE08+X`, X desde 6 | `60`-`7C`, `23`-`27` |
+| Banco `$FB`, tabla `$82B0` | `28 29 2B-31 72 74 77` |
+
+`tools/songs.sh juego.nes rec` graba la lista (es una constante del script: revísala en cada versión). De una en una: `tools/song.mjs juego.nes 122 400 rec/22` toca una sin necesidad de llegar a ella jugando y encuentra el bucle
+exacto comparando lo que escribe el reproductor en cada paso (exige un periodo entero y al menos 3600 pasos: con menos, un pasaje
+repetido parece el bucle); `tools/pcm.py rec salida` crea las pistas. Usadas en las pruebas: `$10A` portada, `$102` prólogo,
+`$116` combate, `$122` castillo, `$166` historia.
 
 **Rutinas copiadas a RAM.** El juego copia a `$0700-$073F` sus rutinas de cambio de banco y cada programa tiene una versión
 distinta. `build.py` busca `sta $4118` seguido de `jsr $072x` o de `pla; sta $a5` y lo parchea en la ROM de origen.
@@ -64,8 +75,12 @@ el campo `ramfree` de las trazas antes de mover nada en `src/vars.inc`.
 ## 4. Trazas: cómo se encuentra el código
     LOAD=a.st SAVE=b.st OUT=data node tools/trace.mjs juego.nes nombre ultimo_fotograma partida.pad [cada]
 Anotan instrucciones ejecutadas, parejas de bancos, ventanas de `$6000`, bancos gráficos y canciones. `build.py` parte de
-ellas y sigue saltos y ramas. Lo que nunca se ejecutó ni se alcanza **no está convertido y puede colgarse**: hay que
-recorrer cada zona, menú, enemigo y muerte.
+ellas y sigue saltos y ramas. Después `guess()` busca **rutinas que nunca se ejecutaron** con un criterio estricto y también las
+convierte (en la prueba con código ocultado halló 3163 instrucciones reales y ninguna mal alineada). Los bancos de programa que
+ninguna traza abrió se añaden a mano (`xtra`). Ese código está convertido **pero sin probar**: lo que `guess()` descarte seguirá
+sin convertir y puede colgarse. Las trazas siguen siendo lo más fiable.
+
+`data/missed.json` guarda los bancos gráficos que pidió alguna partida y faltaban. `data/tracex*.json` son del explorador.
 
 **Explorador automático:** `EXPLORE=900 SEED=1 OUT=dir node tools/trace.mjs juego.nes x1 2050 tools/test/pads/k.pad` juega la
 partida grabada hasta el fotograma 2050 y después explora 900 segundos: guarda un estado en cada casilla nueva (sala + posición),
@@ -93,6 +108,10 @@ Los `.pad` tienen una palabra por lectura del mando: byte alto = botones (A B Se
 - Se comparan 224 líneas (NES 8-231) con los colores ya reducidos a los 15 bits de la SNES.
 - Las cargas duran distinto en cada consola, así que la acción se desfasa. Hay que alinear por escena, no por número de fotograma.
 - `irq.mjs` lista en qué línea escribe el juego cada registro; `nesreg.mjs` y `tm.py` muestran el mismo estado en NES y SNES.
+- `mapchk.py estado…` comprueba que la VRAM contiene lo que piden las nametables. Un error que dura más de unos fotogramas es real;
+  si `TQR` ≠ `TQW` solo hay tiles en camino.
+- `runs.py` agrupa las imágenes distintas y `pair.py` las pone junto a su referencia. `mk.py` da la línea de cada tarea de la CPU.
+- Escrituras tardías en VRAM: con un `ppu.h` que avise al rechazarlas fuera del blanking, el resultado debe ser **cero**.
 - `d6502.py` desensambla un banco de 8 KB.
 
 ## 6. Mapper 666: qué se emula
@@ -113,7 +132,7 @@ Los `.pad` tienen una palabra por lectura del mando: byte alto = botones (A B Se
 ## 6b. Cómo se reparte el trabajo en cada fotograma
 | Línea | CPU principal (código en WRAM) | SA-1 |
 |---|---|---|
-| 225 | `w_upload`: OAM, paleta, tiles, mapa, tablas HDMA. Espera hasta la 238 si la conversión está acabando | |
+| 225 | `w_upload`: OAM, paleta, tablas HDMA, tiles, mapa, en ese orden. Espera hasta la 238 si la conversión está acabando | |
 | ~240 | mensaje 1 | vblank del juego (NMI de NES) |
 | ~38 | mensaje 3 | IRQ de línea del juego |
 | ~42 | mensaje 4 y sonido, por canales | `convert1`: sprites y paleta, ya definitivos |
@@ -137,17 +156,28 @@ datos`; los tiles seguidos en VRAM comparten tramo y la CPU principal los sube c
 tile, cabían 40 tiles por vblank; la puerta del castillo necesita 49 y el puente 42. `MQ` (`$41:F000`) lleva el mapa: palabras
 sueltas o filas de 32 (bit 15 de la dirección). Si toda la paleta es negra se apaga la pantalla y se sube durante todo el fotograma.
 
+Antes de cada tramo y cada 4 entradas del mapa se mira la línea (`w_time`): si el vblank se acaba, el resto espera al siguiente.
+Una escritura fuera del blanking se pierde **para siempre**, porque el SA-1 ya da ese tile por subido.
+
+**Cargas.** Con la pantalla apagada o toda la paleta negra se manda el mensaje 6 (sin mapa): el SA-1 dedica el tiempo a la carga.
+`BUSY` queda puesto para que nunca se vea un mapa a medio convertir.
+
 **Lo que se convierte.** `ROWF` marca cada 32 bytes escritos: solo se miran esas filas. La capa dividida tiene su propia mitad de
 VRAM (`$6000`) y su propia caché de tiles.
 
 **Código nativo.** Los accesos más frecuentes a `$4Cxx` y `$5xxx` no pasan por COP: `build.py` crea subrutinas en `$E000-$EC41` del
-banco fijo (muestras de batería que el port no usa). La rutina `$0700` del juego también salta a código propio (`fb63`, `fb127`).
+banco fijo (muestras de batería que el port no usa).
+Los demás usan una firma `COP` de un byte. Hay más parejas que firmas: las menos usadas llevan firma larga (253-255) y tabla en
+`$F7:D400`. Para probar esos manejadores se fuerza a que el código normal los use (cambia el orden de `key=` en `build.py`). La rutina `$0700` del juego también salta a código propio (`fb63`, `fb127`).
 
 ## 7. Mapa de la ROM (8 MB)
 - `$2220-$2223 = 4,5,6,7`: los bancos 00-3F/80-BF siguen siendo los MB 1-4 (programa); C0-FF son los MB 5-8.
 - Desde `$C0:0000`: bancos gráficos de 4 KB hacia arriba y ventanas de 8 KB hacia abajo.
 - `$F7:0000`: SPC y tablas (`CPOS`, `PAIRTAB`, `ETAB`, `WINMAP`); ver `src/vars.inc`.
-- **Límite:** el SA-1 no admite más de 8 MB, y el juego ocupa 16 MB más las voces. No todo cabe a la vez.
+- **Los bancos no están donde en la NES.** El programa ocupa 71 huecos de 127 sin copias repetidas. Los gráficos van en los MB 5-8 y
+  en los huecos de programa libres. `CPOS` da el banco SNES y el byte alto de la dirección de cada banco gráfico (0 = ausente).
+- **Límite:** el SA-1 no admite más de 8 MB. Entran 1108 bancos gráficos distintos que cubren 1697: los 313 vistos en las trazas y
+  luego los más cercanos a ellos. Si falta uno, el fondo o el sprite sale mal: `gfx misses` lo cuenta en las builds de prueba.
 
 ## 8. Errores ya encontrados
 | Síntoma | Causa |
@@ -164,13 +194,19 @@ banco fijo (muestras de batería que el port no usa). La rutina `$0700` del jueg
 | Cuelgue raro tras un cambio de ritmo | NMI justo al entrar en un manejador, con `INTRAP` ya a 0 |
 | Sprites con letras de otra pantalla | la cola de tiles no daba abasto |
 | Reloj del menú a 97:00:09 | RAM de cartucho sin poner a cero |
+| Tiles que se quedan de otra escena | la subida seguía fuera del vblank y esas escrituras se perdían |
+| Una imagen suelta con el desplazamiento de otra | las tablas HDMA se preparaban al final, tarde |
+| El castillo se congela a los pocos minutos | el emulador entrega dos veces el mismo NMI al escribir `$220B`; se ignora si `NMIACK` = 0 |
+| Fallos raros solo en código poco usado | manejador de firma larga ensamblado con el ancho de A equivocado (`.a8`/`.a16`) |
 | Columna gris en el combate con Drácula | **no es un error**: la NES la dibuja igual |
 
 ## 9. Estado y pendientes
-Medido con la partida `k` en snes9x, 12000 fotogramas: 4 vblanks perdidos. En bsnes, sin fallos gráficos en 3400.
+Medido en snes9x: partida `k`, 14000 fotogramas, 4 vblanks perdidos, los 4 en tirones que el juego ya tiene; `m3` y `menu`, 14000, 1 cada
+una. Escrituras tardías: 0. bsnes: 4200 fotogramas de `k` sin cuelgues.
 - [x] Portada, menús, prólogo, historia, puente, entrada y primeras salas del castillo
 - [x] Idéntico píxel a píxel mientras NES y SNES hacen lo mismo
 - [ ] Puerta del castillo: el mapa va un fotograma por detrás de los sprites
-- [ ] Las cargas duran más que en la NES, así que la acción se desfasa respecto a la referencia
-- [ ] Resto de zonas del castillo: depende de las trazas y del límite de 8 MB
+- [ ] Las cargas duran más que en la NES (de 14 a 22 fotogramas la primera, de 8 a 13 las del castillo), así que la acción se desfasa respecto a la referencia
+- [ ] Resto de zonas del castillo: convertidas por análisis, sin jugar
+- [ ] Final del combate con Drácula: nunca se ha ganado en las pruebas de la SNES
 - [ ] Prueba en un FXPAK Pro real

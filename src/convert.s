@@ -106,8 +106,11 @@ convert:
   cpx #4
   bne @scan
   lda f:REG41+$73   ; the split layer: only the rows that it shows
+  cmp f:REG41+$72
+  bcc @wrap         ; from Y0 to the bottom and from the top to Y1: every row
   cmp #240
   bcc :+
+@wrap:
   lda #240
 : clc
   adc #7
@@ -121,8 +124,12 @@ convert:
   lda #1
   sta PFULL+4
 : A8
+  lda f:REG41+$73
+  cmp f:REG41+$72
+  lda #0
+  bcc :+
   lda f:REG41+$72
-  jsr rowofs
+: jsr rowofs
   cpx z:IEND
   bcs @next
   stx z:VICT        ; first row
@@ -196,12 +203,23 @@ convert:
   ora z:T0
   sta z:<OSCRY
   A8
+  jsr vertq
+  bcc :+
+  lda z:<TREG+1
+  and #$08
+  lsr
+  lsr
+  lsr
+  ora #$02          ; bit 9: pages one above the other, bit 8: the lower one
+  sta z:<OSCRY+1
+:
   lda z:<MASK
   ldx a:PALNZ
   bne :+
   lda #0            ; all colours are black: blank the screen, the whole frame is good for uploads
 : sta z:<OMASK
   stz z:<OSPLIT
+  stz z:<OSPL0
   lda f:REG41+$20
   and #$10
   beq :+
@@ -492,6 +510,26 @@ newidx:
   rts
 
 ; page P/2: pointers. Carry set = nothing to show
+vertq:              ; carry set: name table 1 = 0 and 2 is another one (pages one above the other)
+  .a8
+  lda f:REG41+$26
+  cmp f:REG41+$27
+  bne @no
+  cmp f:REG41+$28
+  bne @c
+  lda f:REG41+$2c
+  cmp f:REG41+$2a
+  beq @no
+@c:
+  lda f:REG41+$2a
+  cmp f:REG41+$2b
+  bne @no
+  sec
+  rts
+@no:
+  clc
+  rts
+
 page_setup:
   .a8
   lda #$41
@@ -524,6 +562,12 @@ page_setup:
   txa
   lsr
   tax
+  beq :+
+  A8
+  jsr vertq
+  bcc :+
+  inx               ; the second one is below: slot 2
+:
   A8
   lda f:REG41+$2a,x
   sta z:T0
@@ -574,8 +618,7 @@ page_setup:
   bra @mode
 @noext:
   .a8
-  txa
-  asl
+  lda z:P
   asl
   ora #$10
   xba

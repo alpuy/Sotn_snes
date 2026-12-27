@@ -189,6 +189,7 @@ w_main:
   stz W_TRK
   stz W_QUIET
   stz W_FREE
+  stz W_DARK
   stz W_LIDLE
   ldx #$8f
 : stz W_R,x
@@ -421,6 +422,8 @@ w_upload:
   stz $420c
   lda #1
   sta W_FREE
+  lda #8
+  sta W_DARK
   bra @go
 @on:
   stz W_FREE
@@ -559,7 +562,9 @@ w_upload:
   beq @mdone
   A16
   lda f:MQ,x
-  bmi @row
+  bpl :+
+  jmp @row
+: 
   sta $2116
   lda f:MQ+2,x
   sta $2118
@@ -577,22 +582,6 @@ w_upload:
   jsr w_time
   bcc @ml
   bra @mdone
-@row:               ; 32 map words
-  .a16
-  and #$7fff
-  sta $2116
-  lda f:MQ+2,x
-  sta $4302
-  lda #64
-  sta $4305
-  A8
-  lda #$41
-  sta $4304
-  lda #1
-  sta $420b
-  A16
-  bra @mnext
-  .a8
 @mdone:
   stx IR+MQR
 @regs:
@@ -600,17 +589,67 @@ w_upload:
   bne @done
   lda #$c0
   sta $420c
-  ldx IR+TQR        ; keep black until everything reached VRAM after a blank
+  lda W_DARK        ; keep black until everything reached VRAM after a blank
+  beq @lit
+  dec W_DARK        ; (some pictures at most: the story never leaves the queue empty)
+  ldx IR+TQR
   cpx IR+TQW
   bne @done
   ldx IR+MQR
   cpx IR+MQW
   bne @done
+  stz W_DARK
+@lit:
   lda #$0f
   sta $2100
 @done:
   stz IR+FRDY
   rts
+@row:               ; 32 map words. Rows in a run go with one DMA, up to 8 (3 lines)
+  .a16
+  and #$7fff
+  sta $2116
+  lda f:MQ+2,x
+  sta $4302
+  lda #64
+  sta W_T
+@rm:
+  lda f:MQ,x
+  clc
+  adc #32
+  sta W_T+2
+  txa
+  clc
+  adc #4
+  and #MQMASK
+  cmp IR+MQW
+  beq @rgo
+  txy
+  tax
+  lda f:MQ,x
+  cmp W_T+2
+  bne @rb
+  lda W_T
+  clc
+  adc #64
+  sta W_T
+  cmp #512
+  bcc @rm
+  bra @rgo
+@rb:
+  tyx
+@rgo:
+  lda W_T
+  sta $4305
+  A8
+  lda #$41
+  sta $4304
+  lda #1
+  sta $420b
+  A16
+  ldy #3            ; and then look at the beam
+  jmp @mnext
+  .a8
 w_regs:             ; scroll and HDMA tables. Before the tiles: a late table is a picture with a wrong scroll
   .a8
   lda IR+OSCRX
@@ -622,6 +661,11 @@ w_regs:             ; scroll and HDMA tables. Before the tiles: a late table is 
   lda #7
   sta $2110
   stz $2110
+  lda IR+OSCRY+1    ; two pages side by side, or one above the other
+  and #2
+  lsr
+  adc #$21
+  sta $2107
   ; HDMA tables: BG1 vertical scroll with the 240-line wrap, layer split
   A16
   lda IR+OSCRY      ; nes line shown at the top = scry + 8
@@ -631,9 +675,11 @@ w_regs:             ; scroll and HDMA tables. Before the tiles: a late table is 
   A8
   ldx #0
   A16
-  lda #239
+  lda W_T           ; its high byte is the page, when they are one above the other
+  and #$ff
+  eor #$ffff
   sec
-  sbc W_T           ; lines until the wrap
+  adc #239          ; lines until the wrap
   A8
   bmi @wrapped
   beq @wrapped
@@ -661,6 +707,37 @@ w_regs:             ; scroll and HDMA tables. Before the tiles: a late table is 
   ; TM table
   ldx #0
   lda IR+OSPLIT
+  cmp IR+OSPL0
+  bcs @plain
+  sbc #7            ; (carry clear) it wraps: the layer is at the top and at the bottom
+  bcs :+
+  lda #0
+: sta W_T
+  beq :+
+  jsr spval
+  xba
+  lda W_T
+  jsr tmrow
+: lda IR+OSPL0
+  sec
+  sbc #8
+  bcs :+
+  lda #0
+: cmp #224
+  bcs @nosplit
+  sbc W_T           ; (carry clear)
+  bcc @bot
+  inc a
+  beq @bot
+  sta W_T+1
+  jsr tmval
+  xba
+  lda W_T+1
+  jsr tmrow
+@bot:
+  jsr spval
+  bra @last
+@plain:
   sec
   sbc #8
   beq @nosplit
@@ -679,9 +756,7 @@ w_regs:             ; scroll and HDMA tables. Before the tiles: a late table is 
   lda W_T
   beq :+
   jsr tmrow
-: lda IR+OMASK
-  and #$10
-  ora #$02
+: jsr spval
   xba
   lda W_T+1
   sec
@@ -689,6 +764,7 @@ w_regs:             ; scroll and HDMA tables. Before the tiles: a late table is 
   jsr tmrow
 @nosplit:
   jsr tmval
+@last:
   xba
   lda #1
   jsr tmrow
@@ -706,6 +782,11 @@ w_regs:             ; scroll and HDMA tables. Before the tiles: a late table is 
   stx $4372
   lda #$7e
   sta $4374
+  rts
+spval:              ; the split layer and OBJ
+  lda IR+OMASK
+  and #$10
+  ora #$02
   rts
 tmval:              ; NES mask -> BG1 + OBJ
   lda IR+OMASK
@@ -792,10 +873,13 @@ sa1_reset:
   stx EXITV
   ldx #.loword(RTIOP)
   stx RTIV
-  ldx nmiret
-  stx NMIRET
-  ldx nmiret+2
-  stx NMIRET+2
+  ldx #nmiret_end-nmiret-1
+: lda nmiret,x
+  sta NMIRET,x
+  dex
+  bpl :-
+  lda #0
+  sta f:ZPSAVE+11
   stz INNMI
   stz VREQ
   stz CONVB
@@ -849,8 +933,28 @@ stubs_end:
 .assert stubs_end-stubs = 27, error
 RTIOP = EXSTUB+9
 nmiret:             ; copied to NMIRET
-  stz INNMI
-  rti
+  inc INTRAP
+  jml f:nmi_out
+nmiret_end:
+.assert nmiret_end-nmiret = 7, error
+nmi_out:            ; E mode, registers and interrupt frame of the interrupted program
+  .a8
+  .i8
+  pha
+  lda f:ZPSAVE+11
+  beq :++
+  phx
+  ldx #10
+: lda f:ZPSAVE,x
+  sta $89,x
+  dex
+  bpl :-
+  plx
+  lda #0
+  sta f:ZPSAVE+11
+: stz INNMI
+  jml [EXITV]
+  .i16
 
 regs_init:
   jsr pfull
@@ -989,7 +1093,8 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   lda #$80
   sta VBL
   bit CTRL
-  bpl @no
+  bmi *+5
+  jmp @no
   phx
   tsx
   lda INNMI         ; the handler is not reentrant. The NES always finishes it
@@ -1005,6 +1110,17 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   bra @no
 @take:
   stx INNMI
+  lda #0
+  sta f:ZPSAVE+11
+  lda STORYON       ; this handler shares its pointers with the program. On the NES it
+  beq @nosave       ; never meets a fill in progress; here the fills take longer
+  sta f:ZPSAVE+11
+  ldx #10
+: lda $89,x
+  sta f:ZPSAVE,x
+  dex
+  bpl :-
+@nosave:
   plx
   pla
   sta VAL
