@@ -11,6 +11,10 @@ convert:
   and #$ff
   bne *+4
   inc z:<FRAMEC     ; low byte 0 means "not in use" in IUSE
+.ifdef DEBUG
+  lda z:<FRAMEC
+  sta f:$41b204
+.endif
   lda #300
   sta z:BUDG
   A8
@@ -68,10 +72,19 @@ convert:
   adc #7
   jsr rowofs
   stx z:IEND
+  A16
+  lda f:REG41+$72
+  cmp SPKEY
+  beq :+
+  sta SPKEY
+  lda #1
+  sta PFULL+4
+: A8
   lda f:REG41+$72
   jsr rowofs
   cpx z:IEND
   bcs @next
+  stx z:VICT        ; first row
   ldy a:RES0+4
   stx z:T0
   cpy z:T0
@@ -87,6 +100,16 @@ convert:
   sta z:P
   cmp #6
   bne @pg
+  ldx #$3e          ; the row flags are used up
+: stz .loword(ROWF),x
+  dex
+  dex
+  bpl :-
+  ldx #$fe
+: stz .loword(ROWF)+$280,x
+  dex
+  dex
+  bpl :-
   A8
   stz z:<ATTRD
 @clean:
@@ -153,6 +176,16 @@ budmin:             ; A = free entries, two per unit of BUDG
   bcs :+
   sta z:BUDG
 : rts
+
+rowidx:             ; A = address in bank $41 -> X = index in ROWF
+  .a16
+  lsr
+  lsr
+  lsr
+  lsr
+  lsr
+  tax
+  rts
 
 rowofs:             ; A = line -> X = (line/8)*32
   .a8
@@ -448,10 +481,6 @@ page_setup:
   sta z:NOEXT
   lda BGGEN
   and #$7fff
-  pha
-  jsr attr_expand
-  A16
-  pla
 @mode:
   .a16
   ldx z:P
@@ -459,6 +488,7 @@ page_setup:
   cmp a:MODEK,x
   beq @same
   sta a:MODEK,x
+  jsr @attr
   ; whole page must be rebuilt: make the remembered name table differ
   stz a:RES0,x
   ldy #0
@@ -469,8 +499,30 @@ page_setup:
   iny
   cpy z:IEND
   bne :-
-@same:
   A8
+  clc
+  rts
+@attr:              ; the page is compared whole, with fresh attributes
+  .a16
+  ldx z:P
+  lda #1
+  sta PFULL,x
+  lda z:NOEXT
+  beq :+
+  jsr attr_expand
+: A16
+  ldx z:P
+  rts
+@same:
+  .a16
+  lda z:NOEXT
+  beq :+
+  lda z:PNT
+  jsr rowidx
+  lda a:.loword(ROWF)+30,x
+  beq :+
+  jsr @attr
+: A8
   clc
   rts
 @split:
@@ -479,6 +531,8 @@ page_setup:
   lda f:REG41+$20
   and #$10
   bne :+
+  lda #1            ; hidden: its changes are not followed
+  sta PFULL+4
   sec
   rts
 : lda f:REG41+$2e
@@ -554,6 +608,81 @@ attr_expand:
 page_scan:
   .a8
   ldx z:P
+  lda PFULL,x
+  bne @full
+  ; only the rows with a flag. OI, OO = flag index of the two tables
+  A16
+  lda z:PNT
+  jsr rowidx
+  stx z:OI
+  lda z:PEX
+  jsr rowidx
+  stx z:OO
+  ldy #0
+  lda z:P
+  cmp #4
+  bne @row
+  ldy z:VICT
+@row:
+  tya
+  jsr rowidx
+  txa
+  pha
+  clc
+  adc z:OI
+  tax
+  lda a:.loword(ROWF),x
+  and #$ff
+  sta z:KEY
+  pla
+  clc
+  adc z:OO
+  tax
+  lda a:.loword(ROWF),x
+  and #$ff
+  ora z:KEY
+  beq @skip
+  lda #16
+  sta z:SYY
+@c:
+  lda [PNT],y
+  cmp [PLN],y
+  bne @cd
+  lda [PEX],y
+  cmp [PLE],y
+  bne @cd
+@cn:
+  iny
+  iny
+  dec z:SYY
+  bne @c
+@rn:
+  cpy z:IEND
+  bcc @row
+  A8
+  rts
+@skip:
+  .a16
+  tya
+  clc
+  adc #32
+  tay
+  bra @rn
+@cd:
+  lda z:BUDG
+  beq @st2
+  dec z:BUDG
+  A8
+  jsr cell
+  iny
+  jsr cell
+  dey
+  A16
+  bra @cn
+@st2:
+  jmp @stop
+@full:
+  .a8
   ldy a:RES0,x
   A16
 @l:
@@ -575,7 +704,10 @@ page_scan:
   A8
   lda #1
   sta z:<DIRTY
-: A8
+  rts
+: .a16
+  stz PFULL,x
+  A8
   rts
 @diff:
   .a16
@@ -591,6 +723,8 @@ page_scan:
   bra @n
 @stop:
   ldx z:P           ; continue here next frame
+  lda #1
+  sta PFULL,x
   tya
   sta a:RES0,x
   A8

@@ -61,6 +61,9 @@ RTIV    = $07f8
 NMIRET  = $07fb          ; 4: the game's NMI handler returns through this stub
 INNMI   = $07ff          ; S at the entry of the running NMI handler, 0 = none
 WTAG    = $07ec          ; 4 words
+ROWF    = $419c00        ; one flag per 32 bytes of $41:0000-6FFF: written since the last picture
+PFULL   = $9b50          ; 3 words: the page must be compared whole
+SPKEY   = $9b56          ; lines of the split layer in the last picture
 CSAVE   = $9b00          ; the game's $0700-$073F while convert uses them
 ; convert scratch, D = $0700
 P       = $00            ; page 0,1,2

@@ -23,6 +23,7 @@ f=fopen(v[2],"rb");fseek(f,0,2);long z=ftell(f);rewind(f);void*r=malloc(z);fread
 if(!retro_load_game(&g)){puts("load failed");return 1;}
 struct retro_system_av_info av;retro_get_system_av_info(&av);sprintf(fn,"%s.raw",v[5]);wav=fopen(fn,"wb");printf("rate %f fps %f\n",av.timing.sample_rate,av.timing.fps);
 for(fr=1;fr<=N;fr++){pad=0;for(int i=0;i<ns;i++)if(fr>=s[i].a&&fr<s[i].b)pad|=s[i].m;retro_run();
+ {static FILE*q;static int t;if(!t){t=1;if(getenv("LOGF"))q=fopen(getenv("LOGF"),"wb");}if(q)fwrite((char*)retro_get_memory_data(0)+0x1b200,1,32,q);}
  {static FILE*q;static int t;if(!t){t=1;if(getenv("RAWOUT"))q=fopen(getenv("RAWOUT"),"wb");}if(q){int hd[2]={W,H};fwrite(hd,4,2,q);fwrite(img,3,W*H,q);}}
  if(fr%ev==0){sprintf(fn,"%s_%05d.ppm",v[5],fr);f=fopen(fn,"wb");fprintf(f,"P6 %d %d 255\n",W,H);fwrite(img,3,W*H,f);fclose(f);}
  if(c>7&&fr%60==0){} }

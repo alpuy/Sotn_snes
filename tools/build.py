@@ -205,8 +205,8 @@ pal=json.load(open(trd+'/pal.json'))
 def c15(c):return (c&255)*31//255|((c>>8&255)*31+127)//255<<5|((c>>16&255)*31+127)//255<<10
 def by(n,b):return n+':\n'+'\n'.join('  .byte '+','.join(map(str,b[i:i+32])) for i in range(0,len(b),32))+'\n'
 open(gen+'/tables.inc','w').write(SND+f'ECOUNT={len(ES)}\nCMAPN=2304\nelist: .word {",".join(map(str,ES))}\nw41tab: .addr '+'\n .addr '.join(w[i] for i in range(256))+'\n'+by('r41val',[rv.get(i,0) for i in range(256)])+'nespal: .word '+','.join(str(c15(c)) for c in pal)+'\n')
-subprocess.check_call([CA+'ca65',*os.environ.get('ASFLAGS','').split(),'-I',gen,'-I',src,'-o',gen+'/engine.o','-l',gen+'/engine.lst',src+'/engine.s'])
-subprocess.check_call([CA+'ld65','-C',src+'/rom.cfg','-o',gen+'/engine.bin','-m',gen+'/map.txt',gen+'/engine.o'])
+subprocess.check_call([CA+'ca65','-g',*os.environ.get('ASFLAGS','').split(),'-I',gen,'-I',src,'-o',gen+'/engine.o','-l',gen+'/engine.lst',src+'/engine.s'])
+subprocess.check_call([CA+'ld65','-Ln',gen+'/labels.txt','-C',src+'/rom.cfg','-o',gen+'/engine.bin','-m',gen+'/map.txt',gen+'/engine.o'])
 rom[0:0x8000]=open(gen+'/engine.bin','rb').read()
 rom[0x7fdc:0x7fe0]=b'\xff\xff\0\0';c=sum(rom)&0xffff;rom[0x7fdc:0x7fe0]=struct.pack('<HH',c^0xffff,c)
 open(out+'/sotn.sfc','wb').write(rom)

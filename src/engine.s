@@ -153,6 +153,16 @@ reset:
 .include "spcboot.inc"
 
 ; ---- runs from WRAM so the SA-1 has the ROM for itself
+.macro mark n
+.ifdef DEBUG
+  pha
+  phx
+  lda #n
+  jsr w_mark
+  plx
+  pla
+.endif
+.endmacro
 .segment "WCODE"
 w_main:
   .a8
@@ -171,12 +181,12 @@ w_main:
   sta W_PTICK
   stz $2200         ; start the SA-1
 frame:
-: lda $4212
-  bmi :-
-: lda $4212
+: lda $4210         ; vblank began since the last look (and is not over)
   bpl :-
   inc W_FC
+  mark 1
   jsr w_upload
+  mark 2
 : lda $4212
   lsr
   bcs :-
@@ -184,6 +194,7 @@ frame:
   stx IR+PADRAW
   lda #$11          ; message 1: vblank
   jsr w_send
+  mark 3
   ldx #38
   jsr w_line
 @irq:               ; message 3: scanline IRQ, repeated while the game masks it
@@ -198,11 +209,15 @@ frame:
   jsr w_past
   bcc @irq
 @noirq:
+  mark 4
   ldx #100
   jsr w_line
+  mark 5
   lda #$12          ; message 2: convert the picture
   jsr w_send
+  mark 6
   jsr w_sound
+  mark 7
 @late:              ; scanline IRQ at the bottom (the castle has one at line 238)
   jsr w_slen
   beq @done
@@ -220,6 +235,7 @@ frame:
   jsr w_past
   bcc @late
 @done:
+  mark 9
   jmp frame
 
 tmrow:              ; A = lines, B = layers, X = table index
@@ -238,6 +254,34 @@ tmrow:              ; A = lines, B = layers, X = table index
   xba
   inx
   rts
+
+.ifdef DEBUG
+w_mark:             ; ring of 8-byte records: event, picture, line
+  pha
+  lda f:$41b400
+  A16
+  and #$ff
+  asl
+  asl
+  tax
+  A8
+  lda 1,s
+  sta f:$41b500,x
+  lda W_FC
+  sta f:$41b501,x
+  lda $213f
+  lda $2137
+  lda $213d
+  sta f:$41b502,x
+  lda $213d
+  and #1
+  sta f:$41b503,x
+  lda f:$41b400
+  inc a
+  sta f:$41b400
+  pla
+  rts
+.endif
 
 w_slen:             ; zero set: no scanline IRQ wanted. Carry set: line 200 or later
   lda f:REG41+$50
@@ -679,6 +723,7 @@ nmiret:             ; copied to NMIRET
   rti
 
 regs_init:
+  jsr pfull
   ldx #7
 : txa
   sta f:REG41+$40,x
@@ -1084,18 +1129,33 @@ iow:
 iowfp:
   cmp #$50
   bcs @low
-  ldx EA            ; $4800-$4FFF = FPGA $1800
-  lda VAL
-  sta f:$412000,x
-  rts
+  A16               ; $4800-$4FFF = FPGA $1800
+  lda EA
+  clc
+  adc #$2000
+  tax
+  A8
+  bra @wr
 @low:
   jsr fpwin
+@wr:
   lda VAL
   cmp f:$410000,x
   beq :+
   sta f:$410000,x
+rowmark:            ; X = address in $41:0000-6FFF
+  A16
+  txa
+  lsr
+  lsr
+  lsr
+  lsr
+  lsr
+  tax
+  A8
   lda #1
   sta DIRTY
+  sta f:ROWF,x
 : rts
 ; X = EA, or EA+$1000 when $4115 maps the upper 4K of the FPGA RAM
 fpwin:
@@ -1297,8 +1357,19 @@ w4112:
   cmp f:$415000,x
   beq fpadv
   sta f:$415000,x
+  A16
+  txa
+  ora #$8000        ; ($5000+x)/32, kept apart from the shift
+  lsr
+  lsr
+  lsr
+  lsr
+  lsr
+  tax
+  A8
   lda #1
   sta DIRTY
+  sta f:ROWF+$280-$400,x
 fpadv:
   lda f:REG41+$11
   bpl @r
@@ -1351,7 +1422,13 @@ w4114:              ; block fill: 4*A bytes, 0 = 1024
   txa
   sta f:FPA
   A8
-  jmp wdirty
+pfull:              ; every page must be compared whole
+  lda #1
+  sta f:PFULL+$410000
+  sta f:PFULL+$410002
+  sta f:PFULL+$410004
+  sta DIRTY
+  rts
 w4181: lda #1
   sta SONGF
   rts
@@ -1500,8 +1577,10 @@ w2007:
   sta EA+1
   ldx EA
   lda VAL
+  cmp f:$410000,x
+  beq @r
   sta f:$410000,x
-  bra @d
+  jmp rowmark
 @nfp:
   lda f:REG41+$26,x
   and #3
@@ -1511,8 +1590,16 @@ w2007:
   sta EA+1
   ldx EA
   lda VAL
+  cmp f:$415000,x
+  beq @r
   sta f:$415000,x
-@d: jmp wdirty
+  A16
+  txa
+  clc
+  adc #$5000
+  tax
+  A8
+  jmp rowmark
 @pal:
   A16
   txa

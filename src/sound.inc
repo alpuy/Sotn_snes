@@ -95,6 +95,14 @@ songtab:            ; low byte of the driver bank ($01xx), track
 
 ; ---- speech
 w_voice:
+  lda $2002         ; no MSU-1 (or no data file): no speech
+  cmp #'S'
+  beq :+
+  stz IR+VREQ
+  lda #$d4
+  sta IR+VSTAT
+  rts
+:
   lda IR+VREQ
   beq @run
   stz IR+VREQ
@@ -253,33 +261,60 @@ w_vfill:
   lda #$ff
   sta $2141
   jsr w_ack
-  lda #$fe
+  lda #$fd          ; bulk transfer: 54 times three bytes
   sta $2141
-  ldy #0
-@c: jsr @byte
-  sta $2142
-  jsr @byte
-  sta $2143
   jsr w_ack
-  cpy #162
-  bne @c
-  ldx W_VW
-  inx
-  stx W_VW
-  rts
-@byte:
   ldx W_VW
   cpx W_VN
-  lda #0
-  bcs :+
-  lda $2001
-: cpy #153          ; header of the last block of a chunk
-  bne :+
+  bcs @zero
+  ldy #51
+  jsr @run3
+  lda $2001         ; header of the last block of a chunk
   ldx W_VT
   cpx #55
   bne :+
   ora #3            ; end + loop
-: iny
+: sta $2141
+  ldy #1
+  jsr @two
+  ldy #2
+  jsr @run3
+  bra @sent
+@zero:              ; after the clip: silence
+  ldy #54
+@z: lda #0
+  cpy #3
+  bne :+
+  ldx W_VT
+  cpx #55
+  bne :+
+  lda #3
+: sta $2141
+  stz $2142
+  stz $2143
+  jsr w_ack
+  dey
+  bne @z
+@sent:
+  ldx W_VW
+  inx
+  stx W_VW
+  rts
+@run3:
+  lda $2001
+  sta $2141
+@two:
+  lda $2001
+  sta $2142
+  lda $2001
+  sta $2143
+  inc W_SEQ
+  lda W_SEQ
+  sta $2140
+: cmp $2140
+  bne :-
+  dey
+  bne @run3
   rts
 
 w_mwait:            ; data seek
