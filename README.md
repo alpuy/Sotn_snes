@@ -13,12 +13,10 @@ Requisitos: Python 3, cc65 (`ca65`, `ld65`), gcc; para la música, Node, numpy y
 
     CC65=/ruta/cc65/bin/ python3 tools/build.py juego.nes data out
     gcc -O2 -o voices tools/voices.c && ./voices juego.nes out/sotn.msu 0x300010
-    node tools/music.mjs title 7000 rec/t juego.nes
-    node tools/music.mjs prologue 10500 rec/p juego.nes
-    node tools/music.mjs boss 14000 rec/b juego.nes
+    for s in 0a 02 16 22 66; do node tools/song.mjs juego.nes 1$s 400 rec/$s; done
     python3 tools/pcm.py rec out
     python3 tools/bps.py juego.nes out/sotn.sfc out/sotn.bps      # opcional
 
-`sotn.sfc`, `sotn.msu` y `sotn-1/2/3.pcm` deben estar en la misma carpeta y con el mismo nombre base.
+`sotn.sfc`, `sotn.msu` y `sotn-*.pcm` deben estar en la misma carpeta y con el mismo nombre base.
 
 Diseño y límites: [docs/DESIGN.md](docs/DESIGN.md). Repetir el port con otra versión: [docs/PORTING.md](docs/PORTING.md).

@@ -35,18 +35,7 @@ w_music:
   beq @still
   sta W_PTICK
   stz W_QUIET
-  ldx IR+SONGB
-  ldy #0
-@f: lda songtab,y
-  beq @have         ; not recorded: silence
-  cmp IR+SONGB
-  beq @have
-  iny
-  iny
-  bra @f
-@have:
-  lda songtab+1,y
-  tay
+  ldy IR+SONGB      ; track = low byte of the driver bank ($01xx)
   lda IR+SONGF
   bne @start
   tya
@@ -92,10 +81,6 @@ w_music:
   sta $2006
 @r: rts
 
-songtab:            ; low byte of the driver bank ($01xx), track
-  .byte $0a,1, $02,2, $16,3, 0,0
-
-; ---- speech
 w_voice:
   lda $2002         ; no MSU-1 (or no data file): no speech
   cmp #'S'
