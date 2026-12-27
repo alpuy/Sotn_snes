@@ -198,21 +198,34 @@ for i,e in enumerate(ES):                   # the rest: same B half, else the fi
         if same: pt[i*512+b]=same[0]
 print('slots used',len(want))
 # ---- graphics: one 4K bank after another, planes interleaved for the SNES
+c4|=set(json.load(open(trd+'/missed.json'))['c4'])   # banks that a run on the SNES asked for (tools/test/miss.py)
 for x in sorted(c4):
     if x*4096>=len(chr_):c4.discard(x)
-c4=sorted(c4);
-assert len(c4)<=0x330
+win=[w for w in win if w<1024]
+# the room that is left holds the banks nearest to the ones that were seen (other animation frames, the next rooms)
+def near(seen,n): 
+    seen=[x for x in seen if x>=0];return sorted((x for x in range(n) if x not in seen),key=lambda x:min(abs(x-y) for y in seen))
+seen4=len(c4);seenw=len(win);wide=[w for w in near(win,1024) if min(abs(w-y) for y in win if y>=0)<=6 and len(set(b8(w)))>1]
+win+=wide[:max(0,min(100,0x1ae-(len(c4)+1)//2)-len(win))]
+order=sorted(c4)+near(c4,len(chr_)//4096);room=min(0x330,2*(0x1ae-len(win)));idx={};c4=[];full={}
+for x in order:
+    s=chr_[x*4096:x*4096+4096]
+    if s not in idx:
+        if len(c4)>=room:
+            assert len(full)>=seen4,'the graphics that were seen do not fit';continue
+        idx[s]=len(c4);c4.append(x)
+    full[x]=idx[s]
+for x,i in full.items(): rom[0x773000+x*2:0x773002+x*2]=struct.pack('<H',i|0x8000)
 for i,x in enumerate(c4):
-    rom[0x773000+x*2:0x773002+x*2]=struct.pack('<H',i|0x8000);s=chr_[x*4096:x*4096+4096];t=bytearray(4096)
+    s=chr_[x*4096:x*4096+4096];t=bytearray(4096)
     for k in range(256):
         for y in range(8):
             t[k*16+2*y]=s[k*16+y];t[k*16+2*y+1]=s[k*16+8+y]
     rom[0x400000+i*4096:0x401000+i*4096]=t
-win=[w for w in win if w<1024]
 for i,w in enumerate(win):                  # 8K window banks fill the space below $F60000 downwards
     q=0x1af-i;rom[0x400000+q*8192:0x402000+q*8192]=b8(w);rom[0x77e000+w*2:0x77e002+w*2]=struct.pack('<H',q|0x8000)
 assert len(c4)/2+len(win)<0x1af
-print('graphic banks',len(c4),'window banks',len(win))
+print('graphic banks',seen4,'seen,',len(full),'reachable in',len(c4),'| window banks',seenw,'seen,',len(win),'stored')
 assert len(ES)<=80
 rom[0x774000:0x774000+len(pt)]=pt
 rom[0x77d000:0x77d400]=bytes(ES.index(e)*2 if e in ES else 0xff for e in EFAM)

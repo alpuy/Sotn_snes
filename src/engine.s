@@ -911,6 +911,8 @@ sa1_nmi:
   pha
   lda #$10
   sta f:$00220b
+  lda f:NMIACK      ; 0: a message that was done already. An emulator can deliver it
+  beq @old          ; again when $220B is written to clear the flag of the DMA
   lda f:INTRAP
   bne @defer
   lda f:$002301
@@ -920,10 +922,19 @@ sa1_nmi:
   plp
   pha               ; as if the game had been stopped by a trap
   bra nmi_late
+@old:
+  lda f:INTRAP
+  bne @back
+  pla
+  plp
+  pha
+  inc INTRAP
+  jml [EXITV]
 @defer:
   lda f:$002301
   and #$0f
   sta f:PEND
+@back:
   lda 5,s           ; PCH: $07 = one of the I-RAM stubs, always E mode
   cmp #$07
   beq @stub
