@@ -3,7 +3,7 @@
 # with a contact sheet and the engine's counters.
 # env: NES = NES ROM, CC65 = cc65 bin/ with the slash, CORES = folder with *_libretro.so and lr, W = work folder,
 # MSU = folder with sotn.msu and sotn-*.pcm (without them the castle is not a fair test: every sword swing is a speech clip)
-set -e
+set -e -o pipefail
 T=$(cd "$(dirname "$0")" && pwd); mkdir -p "$W/run"; cd "$W"
 AUTOPLAY=$T/pads/$1.pad ASFLAGS="-DDEBUG -DAUTOPLAY" python3 $T/../build.py "$NES" $T/../../data rom_$1 | tail -4
 [ -z "$MSU" ] || ln -sf $MSU/sotn.msu $MSU/sotn-*.pcm rom_$1/

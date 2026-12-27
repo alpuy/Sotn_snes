@@ -63,6 +63,7 @@ INNMI   = $07ff          ; S at the entry of the running NMI handler, 0 = none
 WTAG    = $07ec          ; 4 words
 ROWF    = $419c00        ; one flag per 32 bytes of $41:0000-6FFF: written since the last picture
 PFULL   = $9b50          ; 3 words: the page must be compared whole
+PTB     = $419b58        ; offset of the current fixed bank in PAIRTAB
 SPKEY   = $9b56          ; lines of the split layer in the last picture
 CSAVE   = $9b00          ; the game's $0700-$073F while convert uses them
 ; convert scratch, D = $0700
@@ -107,6 +108,10 @@ APUFL   = $417040
 OWN40   = $417060          ; per channel, at 0,4,8,12
 REG41   = $417100
 OWNER   = $7800
+OWNER2  = $4800          ; the same for the tiles of the split layer (slots 1024-2047)
+DYN2    = $bb00          ; like DYN for the split layer, by the low byte of the 4K bank
+THAND2  = $bc00
+MAGIC   = $41bff8
 SMAP    = $8000          ; 32 graphics banks x 128 pairs
 DYN     = $9000          ; 4K bank of the NES -> active index, 0 = none
 RBA     = $9900          ; per active index: ROM address, ROM bank, NES bank

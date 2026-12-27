@@ -19,6 +19,8 @@
 .endmacro
 
 .segment "CODE"
+  jmp a:fb63            ; $8000, $8003: build.py patches the game's bank switch to come here
+  jmp a:fb127
 ; ====================================================================== S-CPU
 reset:
   sei
@@ -62,20 +64,14 @@ reset:
   dex
   dex
   bpl :-
-  ldx #0
   A16
-  lda #0
-: sta f:$410000,x
-  inx
-  inx
-  bne :-
   ; $40:0000-3FFF is the cartridge RAM with the save: the game expects zeros the
   ; first time, a new battery RAM holds anything
   ldx #$4000
-  lda f:$40fffc
+  lda f:MAGIC
   cmp #$4f53        ; "SOTN"
   bne :+
-  lda f:$40fffe
+  lda f:MAGIC+2
   cmp #$4e54
   beq :++
 : ldx #0
@@ -84,10 +80,15 @@ reset:
   inx
   inx
   bne :-
+  tax
+: sta f:$410000,x
+  inx
+  inx
+  bne :-
   lda #$4f53
-  sta f:$40fffc
+  sta f:MAGIC
   lda #$4e54
-  sta f:$40fffe
+  sta f:MAGIC+2
   A8
   ; registers
   ldx #$2101
@@ -108,7 +109,8 @@ reset:
   sta $2107         ; BG1 map $2000, 64x32
   lda #$28
   sta $2108         ; BG2 map $2800
-  stz $210b
+  lda #$60          ; BG1 tiles at $0000, BG2 (split layer) at $6000
+  sta $210b
   stz $210c
   lda #$e0
   sta $2132
@@ -482,6 +484,10 @@ w_upload:
   and #MQMASK
   tax
   A8
+  iny               ; look at the beam every 8 entries only
+  tya
+  and #7
+  bne @ml
   jsr w_time
   bcc @ml
 @mdone:
@@ -937,6 +943,59 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   .i16
 
 ; ---- PRG banking. BN/EN wanted, B/E mapped.
+; The game's own helper at $0700 (LDA bank, JSR $0700: 400 times per picture) without COP.
+; E mode, A = bank for $A5 and $4118 (castle: with bit 5 set). Returns through its RTS.
+.macro FBHEAD ret
+  .a8
+  .i8
+  sta $a5           ; (INC INTRAP was done before the jump)
+  pea ret
+  ora #0
+  php
+  pha
+.endmacro
+fb127:
+  FBHEAD $0709
+  ora #$20
+  bra fbgo
+fb63:
+  FBHEAD $0707
+fbgo:
+  cmp BN
+  beq @x
+  sta BN
+  stx SVX
+  sty SVY
+  clc
+  xce
+  rep #$30
+  .a16
+  .i16
+  lda BN
+  clc
+  adc f:PTB
+  tax
+  A8
+  lda f:PAIRTAB,x
+  beq @miss
+  sta CURB
+  sta EXITV+2
+  sta RTIV+2
+  sta NMIV+2
+  sta IRQV+2
+  pha
+  plb
+  ldx BN
+  stx B
+@done:
+  jmp trap_exit
+@miss:
+  jsr bankset
+  bra @done
+@x:
+  jml [EXITV]
+  .a8
+  .i16
 bankset:
   .a8
   .i16
@@ -955,6 +1014,7 @@ bankset:
   A16
   and #$ff
   xba               ; index*2*256 = index*512
+  sta f:PTB
   clc
   adc BN
   tax

@@ -271,18 +271,67 @@ key_setup:
   rts
 
 ; X = 4K graphics bank -> A = active index (0: not in this ROM). Keeps Y; X lost
+undyn:              ; X = RBN - 1 : this bank has no index any more
+  .a8
+  cpx #$8000
+  bcs :+
+  stz DYN,x
+  rts
+: A16
+  txa
+  and #$ff
+  tax
+  A8
+  stz DYN2,x
+  rts
+
+; the split layer has its own tiles in VRAM, so its banks have their own keys
+getidx2:
+  .a8
+  cpx #CMAPN
+  bcs none
+  A16
+  txa
+  ora #$8000
+  sta z:T0
+  and #$ff
+  tax
+  lda DYN2,x
+  and #$ff
+  beq :+
+  asl
+  tax
+  lda RBN,x
+  dec a
+  cmp z:T0
+  beq @hit
+: lda z:T0
+  sta z:WANT
+  and #$7fff
+  asl
+  tax
+  lda f:CPOS,x
+  A8
+  beq none
+  jmp newidx
+@hit:
+  A8
+  txa
+  lsr
+  rts
+
 getidx:
   .a8
   cpx #CMAPN
-  bcs @none
+  bcs none
   lda DYN,x
-  beq @new
+  beq gi_new
   rts
-@none:
+none:
   .a8
   lda #0
   rts
-@new:
+gi_new:
   A16
   txa
   sta z:WANT
@@ -303,7 +352,9 @@ getidx:
 :
 .endif
   A8
-  beq @none
+  beq none
+newidx:
+  .a8
   phy
   ldx INEXT
 @l:                 ; oldest index that the pattern slots do not use now
@@ -325,7 +376,7 @@ getidx:
   beq @fresh
   dex
   A8
-  stz DYN,x
+  jsr undyn
   A16
   phy
   tya               ; forget the tiles of the old bank
@@ -387,9 +438,19 @@ getidx:
   asl
   sta RBA,y
   ldx z:WANT
+  bmi :+
   A8
   lda z:VICT
   sta DYN,x
+  ply
+  rts
+: .a16
+  txa
+  and #$ff
+  tax
+  A8
+  lda z:VICT
+  sta DYN2,x
   ply
   rts
 
@@ -761,8 +822,13 @@ cell:
   ora z:UPPER
   tax
   A8
+  lda z:P
+  cmp #4
+  beq :+
   jsr getidx
-  xba
+  bra :++
+: jsr getidx2
+: xba
   lda z:NTV
   A16
   bra @k
@@ -811,6 +877,7 @@ cell:
   beq :+
   inc REFS,x
 : lsr
+  and #$03ff
   sta z:SLOT
   lda z:EXV
   and #$c0
@@ -838,7 +905,11 @@ cell:
 ; KEY -> A = slot*2, queues the upload
 alloc:
   .a16
-  lda #1023
+  lda z:P
+  cmp #4
+  bne :+
+  jmp alloc2
+: lda #1023
   sta z:T0
   ldx z:<THAND
 @l:
@@ -876,6 +947,56 @@ alloc:
   sta f:TMAPT,x
   asl               ; vram = slot*8 words
   asl
+  sta z:T1
+  lda z:KEY
+  jsr tq_put
+  pla
+  rts
+
+; the same for the split layer: slots 1024-2047, VRAM $6000-$7FFF
+alloc2:
+  lda #1023
+  sta z:T0
+  ldx THAND2
+@l:
+  inx
+  inx
+  cpx #2050
+  bcs :+
+  ldx #2050
+: cpx #4096
+  bcc :+
+  ldx #2050
+: lda REFS,x
+  beq @ok
+  dec z:T0
+  bne @l
+  lda #0
+  rts
+@ok:
+  stx THAND2
+  lda OWNER2-2048,x
+  beq :+
+  phx
+  asl
+  tax
+  lda f:TMAPT,x
+  cmp 1,s
+  bne @keep
+  lda #0
+  sta f:TMAPT,x
+@keep:
+  plx
+: lda z:KEY
+  sta OWNER2-2048,x
+  phx
+  asl
+  tax
+  lda 1,s
+  sta f:TMAPT,x
+  asl
+  asl
+  ora #$4000
   sta z:T1
   lda z:KEY
   jsr tq_put

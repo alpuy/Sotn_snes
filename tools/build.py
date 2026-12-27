@@ -105,6 +105,43 @@ import re
 for x in re.finditer(rb'\x8d\x18\x41(?=\x20[\x20-\x3f]\x07|\x68\x85\xa5)',org):
     i=x.start()
     if i not in code: prg[i:i+3]=bytes([2,sig((0x8d,'abs',0x41)),0x18]);k+=1
+# ---- the busiest FPGA RAM writes (STA $5xxx,X in a loop) call native code instead of COP.
+# It lives in the area of the drum samples, which the port does not use.
+HOT=[rb'\x9d\x20\x57\xe8\xe0\xa0']   # story: attributes of the bottom layer, 160 per picture
+hotat=max((m.end()-m.start(),0xe000+m.start()) for m in re.finditer(rb'\0+',org[3*8192:3*8192+0xc40]))[1]+2;hot0=hotat   # the boot bank does have something there
+def native(st):
+    global hotat
+    v=hotat;hotat+=len(st);assert hotat<=0xec40 and not any(org[3*8192+v-0xe000:3*8192+hotat-0xe000])
+    for e in(3,63,127):prg[e*8192+v-0xe000:e*8192+hotat-0xe000]=st
+    return bytes([0x20,v&255,v>>8])
+def hotstub(a):
+    def half(b):
+        body=bytes([0xa3,1,0xdf,b&255,b>>8,0x41])+b'\xf0\x1b'+bytes([0x9f,b&255,b>>8,0x41])
+        body+=bytes([0xda,0x8a,0x18,0x69,b&255,0x6a,0x4a,0x4a,0x4a,0x4a,0xaa,0xa9,1])
+        r=0x9c00+((b&0xff00)>>5);body+=bytes([0x9f,r&255,r>>8,0x41,0x8d,DIRTY&255,DIRTY>>8,0xfa])
+        body=bytearray(body);body[7]=len(body)-8
+        return bytes(body)+b'\x68\x28\x60'
+    lo=half(a)
+    return bytes([0x08,0x48,0xaf,0x15,0x71,0x41,0x4a,0xb0,len(lo)])+lo+half(a+0x1000)
+DIRTY=int(re.search(r'^DIRTY\s*=\s*\$(\w+)',open(os.path.dirname(os.path.abspath(__file__))+'/../src/vars.inc').read(),re.M)[1],16)
+for pat in HOT:
+    for x in re.finditer(pat,org):
+        p=x.start()
+        if p not in code: continue
+        a=org[p+1]|org[p+2]<<8
+        prg[p:p+3]=native(hotstub(a));print('native write at',hex(p))
+# sprite table in the FPGA RAM ($4C00): STA abs / abs,X = one instruction there
+st={}
+for p in code:
+    if org[p] in(0x8d,0x9d) and 0x48<=org[p+2]<0x50:
+        k=(org[p],org[p+1]|org[p+2]<<8)
+        if k not in st:a=k[1]+0x2000;st[k]=native(bytes([k[0]|2,a&255,a>>8,0x41,0x60]))
+        prg[p:p+3]=st[k]
+# the helper at $0700
+for x in re.finditer(rb'(?<!\x68)\x85\xa5(\x09\x20)?\x8d\x18\x41\xa5\xa5\x60',org):
+    prg[x.start():x.start()+7]=bytes([0xee,0x7c,0x07,0x5c,3 if x[1] else 0,0x80,0])   # INC INTRAP must run before leaving the bank: E mode interrupts do not save it
+    print('bank helper',x.start()>>13)
+print('native code',hotat-hot0)
 print('code',len(traced),'->',len(code),'rejected paths',len(bad),'sites',n,'ram helpers',k,'signatures',len(sigs))
 assert len(sigs)<=256
 # ---- program banks
@@ -200,7 +237,7 @@ open(gen+'/sigs.inc','w').write('\n'.join(L)+'\n')
 w={i:'w41_none' for i in range(256)}
 for i in [*range(0x20,0x30),*range(0x30,0x48),*range(0x70,0x76)]:w[i]='w41chg'
 w.update({0x10:'w4110',0x11:'w4111',0x12:'w4112',0x14:'w4114',0x18:'w4118',0x08:'w4108',0x1e:'w411e',0x0e:'w410e',0x06:'winset',0x16:'winset',0x51:'w4151',0x52:'w4152',0x80:'w4180',0x81:'w4181',0xfe:'w41fe'})
-rv={0x60:0x66,0x62:0xff,0x80:0x5e,0x81:1,0x90:0xff,0x91:0xff,0xc2:0xcf,0xc3:0xd6,0xc8:0x6d,0xce:0xa3,0xfe:0xd4,0xfd:0x80,0x57:1,0x51:1}
+rv={0x60:0x66,0x62:0xff,0x80:0x5e,0x81:1,0x90:0xff,0x91:0xff,0xc2:0xcf,0xc3:0xd6,0xce:0xa3,0xfe:0xd4,0xfd:0x80,0x57:1,0x51:1}
 pal=json.load(open(trd+'/pal.json'))
 def c15(c):return (c&255)*31//255|((c>>8&255)*31+127)//255<<5|((c>>16&255)*31+127)//255<<10
 def by(n,b):return n+':\n'+'\n'.join('  .byte '+','.join(map(str,b[i:i+32])) for i in range(0,len(b),32))+'\n'
