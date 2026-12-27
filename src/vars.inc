@@ -141,12 +141,15 @@ FPA     = $419a72        ; FPGA RAM port address ($4110/$4111)
 SOWN    = $b800
 STAMP   = $ba00
 REFS    = $a000
-MQ      = $41e000
-MQMASK  = $1fff
+MQ      = $41f000
+MQMASK  = $0fff
 ; bank $40 after the save (0-3FFF) and four window blocks (4000-BFFF)
 TMAPT   = $40c000
 TQ      = $41c000
-TQMASK  = $1fff
+TQSIZE  = $3000          ; ring of runs: VRAM address, length, data. Length 0: go on at the start
+TQHD    = $9b60          ; the open run (convert only)
+TQNV    = $9b62          ; VRAM address that would extend it
+TQK     = $9b64          ; bytes per tile: 16, sprites 32
 ; S-CPU WRAM
 W_FC    = $0200
 W_TRK   = $0201

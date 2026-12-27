@@ -29,17 +29,24 @@ convert:
   sta z:BUDG
   A8
 : A16
-  lda z:<TQW         ; never more new cells than the two queues can take
+  lda #$ffff        ; never more new cells than the two queues can take
+  sta a:TQNV
+  lda #16
+  sta a:TQK
+  jsr tqfree
   sec
-  sbc z:<TQR
-  and #TQMASK
+  sbc #1600         ; for the sprites of this picture
+  bcs :+
+  lda #0
+: sta z:T0          ; 3/64: a tile takes 20 bytes at most
+  asl
+  adc z:T0
   lsr
   lsr
   lsr
-  sta z:T0
-  lda #1024-140     ; (a picture can also need 128 sprite tiles)
-  sec
-  sbc z:T0
+  lsr
+  lsr
+  lsr
   jsr budmin
   lda z:<MQW
   sec
@@ -48,7 +55,7 @@ convert:
   lsr
   lsr
   sta z:T0
-  lda #2040
+  lda #1020
   sec
   sbc z:T0
   jsr budmin
@@ -1103,37 +1110,115 @@ alloc2:
   pla
   rts
 
-; A = key, T1 = vram word address
+; A = key, T1 = vram word address. The tile is copied to the ring; tiles that follow each
+; other in VRAM share a run, so the S-CPU sends them with one DMA.
 tq_put:
   .a16
   phy
   pha
+  lda z:T1
+  cmp a:TQNV
+  bne @new
+  ldx a:TQHD
+  lda f:TQ+2,x
+  cmp #256
+  bcs @new
+  ldy z:<TQW
+  cpy #TQSIZE-36
+  bcs @new
+  adc a:TQK
+  sta f:TQ+2,x
+  bra @copy
+@new:
+  ldx z:<TQW
+  cpx #TQSIZE-40
+  bcc :+
+  lda #0
+  sta f:TQ+2,x
+  tax
+: stx a:TQHD
+  lda z:T1
+  sta f:TQ,x
+  lda a:TQK
+  sta f:TQ+2,x
+  inx
+  inx
+  inx
+  inx
+  stx z:<TQW
+@copy:
+  lda 1,s
   xba
   and #$ff
   asl
-  tay
-  ldx z:<TQW
-  lda RBB,y
+  tax
+  lda RBB,x
   and #$ff
-  ora #$1000        ; 16 bytes: goes to $4304-$4305 as it is
-  sta f:TQ+2,x
+  asl
+  asl
+  adc #.loword(mvtab)-$c0*4-1
+  tay
   pla
   and #$ff
   asl
   asl
   asl
   asl
-  ora RBA,y
-  sta f:TQ,x
-  lda z:T1
-  sta f:TQ+4,x
-  txa
+  ora RBA,x
+  tax
+  phy               ; the RTS of @go goes to the stub, the one of the stub comes back
+  lda z:<TQW
   clc
+  adc #.loword(TQ)
+  tay
+  pla
+  jsr @go
+  lda a:TQK
+  and #$20
+  beq :+
+.repeat 8,I         ; planes 2 and 3 of a sprite tile
+  lda #0
+  sta a:I*2,y
+.endrepeat
+  tya
+  clc
+  adc #16
+  tay
+  lda #8
+: clc
   adc #8
-  and #TQMASK
+  adc z:T1
+  sta a:TQNV
+  tya
+  sec
+  sbc #.loword(TQ)
   sta z:<TQW
   ply
   rts
+@go:
+  pha
+  lda #15
+  rts
+mvtab:              ; block moves from each graphics bank
+.repeat 64,I
+  .byte $54,$41,$c0+I,$60
+.endrepeat
+
+; A = free bytes of the ring
+tqfree:
+  .a16
+  lda z:<TQR
+  sec
+  sbc z:<TQW
+  beq :+
+  bcs :++
+: clc
+  adc #TQSIZE
+: sec
+  sbc #80
+  bcs :+
+  lda #0
+: rts
 
 palette:
   .a8
@@ -1245,6 +1330,8 @@ pxrep: .byte $00,$55,$aa,$ff
 sprites:
   .a8
   A16
+  lda #32
+  sta a:TQK
   stz z:OI
   stz z:OO
 @l:
@@ -1411,6 +1498,12 @@ oput:               ; A = tile number
 
 oalloc:             ; KEY -> A = pair slot
   .a16
+  jsr tqfree
+  cmp #80
+  bcs :+
+  lda #0            ; no room: the next picture brings it
+  rts
+:
   lda #255
   sta z:T1
   ldx z:<OHAND

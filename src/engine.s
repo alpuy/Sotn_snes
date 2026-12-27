@@ -437,45 +437,47 @@ w_upload:
   cpy #8
   bne :-
 @nopal:
-  ; tiles: 8-byte records (src.w, bank.b, -, vram.w, -, -)
+  ; tiles: runs of data in a ring
   ldx #$1801
   stx $4300
-  stz $4306
+  lda #$41
+  sta $4304
   A16
   phd
   lda #$4300
   tcd
-  A8
+  ldy #1            ; ($420c = 0: the end of this routine sets it again)
   ldx IR+TQR
 @tl:
+  .a16
   cpx IR+TQW
   beq @tdone
-  A16
-  ldy #1            ; ($420c = 0: the end of this routine sets it again)
-@t4:
-  lda f:TQ,x
-  sta z:$02
-  lda f:TQ+4,x
-  sta $2116
   lda f:TQ+2,x
-  sta z:$04
-  sty $420b
+  bne :+
+  tax
+  bra @tl
+: sta z:$05
+  lda f:TQ,x
+  sta $2116
   txa
   clc
-  adc #8
-  and #TQMASK
+  adc #.loword(TQ)+4
+  sta z:$02
+  sty $420b
+  lda z:$02         ; the DMA leaves the address of the next run
+  sec
+  sbc #.loword(TQ)
   tax
-  cpx IR+TQW
-  beq :+
-  bit #$18          ; look at the beam every 4 tiles
-  bne @t4
-: A8
+  A8
   jsr w_time
+  A16
   bcc @tl
+  A8
   pld
   stx IR+TQR
   bra @regs         ; out of time: map entries must wait for their tiles
 @tdone:
+  A8
   pld
   stx IR+TQR
   ldx IR+MQR
