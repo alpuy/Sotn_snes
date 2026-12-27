@@ -1,5 +1,5 @@
 diff --git a/sa1cpu.cpp b/sa1cpu.cpp
-index c69480d..8c358aa 100644
+index c69480d..cc99e24 100644
 --- a/sa1cpu.cpp
 +++ b/sa1cpu.cpp
 @@ -5,6 +5,8 @@
@@ -11,15 +11,22 @@ index c69480d..8c358aa 100644
  #include "memmap.h"
  
  #define CPU								SA1
-@@ -160,6 +162,11 @@ void S9xSA1MainLoop (void)
+@@ -160,8 +162,18 @@ void S9xSA1MainLoop (void)
  			Opcodes = S9xSA1OpcodesSlow;
  		}
  
 +		{ // RINGDBG
-+			static struct{uint32 pc,s;uint8 op,p,a,x,y,db;} rg[4096]; static unsigned ri; static int done;
-+			auto &e=rg[ri++&4095]; e.pc=SA1Registers.PBPC;e.s=SA1Registers.S.W;e.op=Op;e.p=SA1Registers.PL;e.a=SA1Registers.AL;e.x=SA1Registers.XL;e.y=SA1Registers.YL;e.db=SA1Registers.DB;
-+			if(Op==0&&!done&&getenv("SA1TRACE")){done=1;FILE*f=fopen(getenv("SA1TRACE"),"w");for(unsigned i=0;i<4096;i++){auto&q=rg[(ri+i)&4095];fprintf(f,"%06x op%02x A%02x X%02x Y%02x P%02x S%04x DB%02x\n",q.pc,q.op,q.a,q.x,q.y,q.p,q.s,q.db);}fclose(f);}
++			static struct{uint32 pc,s;uint8 op,p,a,x,y,db;} rg[65536]; static unsigned ri; static int done;
++			auto &e=rg[ri++&65535]; e.pc=SA1Registers.PBPC;e.s=SA1Registers.S.W;e.op=Op;e.p=SA1Registers.PL;e.a=SA1Registers.AL;e.x=SA1Registers.XL;e.y=SA1Registers.YL;e.db=SA1Registers.DB;
++			static int tf=-1;if(tf<0){tf=0;if(getenv("SA1TRACEF"))tf=atoi(getenv("SA1TRACEF"));} if((Op==0||(tf&&(int)IPPU.TotalEmulatedFrames>=tf))&&!done&&getenv("SA1TRACE")){done=1;FILE*f=fopen(getenv("SA1TRACE"),"w");for(unsigned i=0;i<65536;i++){auto&q=rg[(ri+i)&65535];fprintf(f,"%06x op%02x A%02x X%02x Y%02x P%02x S%04x DB%02x\n",q.pc,q.op,q.a,q.x,q.y,q.p,q.s,q.db);}fclose(f);}
 +		}
++		static int pf=-1,p0,p1; static uint32 *pc; if(pf<0){pf=0;if(getenv("SA1PROF")){pf=1;sscanf(getenv("SA1PROF"),"%d,%d",&p0,&p1);pc=(uint32*)calloc(1<<24,4);}}
++		int32 c0=SA1.Cycles; uint32 at=SA1Registers.PBPC;
  		Registers.PCw++;
  		(*Opcodes[Op].S9xOpcode)();
++		static int wa=-1;static uint8 wo; if(wa<0){wa=0;if(getenv("SA1WATCH"))wa=strtol(getenv("SA1WATCH"),0,16);}
++		if(wa&&Memory.FillRAM[0x3000+wa]!=wo){wo=Memory.FillRAM[0x3000+wa];fprintf(stderr,"watch f%d %06x op%02x = %02x S%04x\n",(int)IPPU.TotalEmulatedFrames,at,Op,wo,SA1Registers.S.W);}
++		if(pf==1){int fr=IPPU.TotalEmulatedFrames;if(fr>=p0)pc[at&0xffffff]+=SA1.Cycles-c0;if(fr>=p1){pf=2;FILE*f=fopen("run/prof.bin","wb");fwrite(pc,4,1<<24,f);fclose(f);}}
  	}
+ 
+ 	S9xSA1UpdateTimer();

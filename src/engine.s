@@ -69,11 +69,25 @@ reset:
   inx
   inx
   bne :-
+  ; $40:0000-3FFF is the cartridge RAM with the save: the game expects zeros the
+  ; first time, a new battery RAM holds anything
   ldx #$4000
+  lda f:$40fffc
+  cmp #$4f53        ; "SOTN"
+  bne :+
+  lda f:$40fffe
+  cmp #$4e54
+  beq :++
+: ldx #0
+: lda #0
 : sta f:$400000,x
   inx
   inx
   bne :-
+  lda #$4f53
+  sta f:$40fffc
+  lda #$4e54
+  sta f:$40fffe
   A8
   ; registers
   ldx #$2101
@@ -1205,7 +1219,7 @@ iow40:
   sta f:$41b210
   lda f:$f60000,x
   sta EA
-  and #$ff00
+  ora #$00ff        ; a NES pad: the game detects SNES pads by these bits
   sta JOYSH
   A8
   lda EA
@@ -1677,7 +1691,8 @@ ior:
   rts
 @joy:
   A16
-  asl JOYSH
+  sec               ; a real pad gives ones after its last bit
+  rol JOYSH
   A8
   lda #$40
   adc #0
