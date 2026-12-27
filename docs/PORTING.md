@@ -167,8 +167,8 @@ VRAM (`$6000`) y su propia caché de tiles.
 
 **Código nativo.** Los accesos más frecuentes a `$4Cxx` y `$5xxx` no pasan por COP: `build.py` crea subrutinas en `$E000-$EC41` del
 banco fijo (muestras de batería que el port no usa).
-Los demás usan una firma `COP` de un byte. Hay más parejas que firmas: las menos usadas llevan firma larga (253-255) y tabla en
-`$F7:D400`. Para probar esos manejadores se fuerza a que el código normal los use (cambia el orden de `key=` en `build.py`). La rutina `$0700` del juego también salta a código propio (`fb63`, `fb127`).
+Los demás usan una firma `COP` de un byte. Hay más parejas que firmas: las menos usadas llevan firma larga (252-255) y tabla en
+`$F7:F000`. Para probar esos manejadores se fuerza a que el código normal los use (cambia el orden de `key=` en `build.py`). La rutina `$0700` del juego también salta a código propio (`fb63`, `fb127`).
 
 ## 7. Mapa de la ROM (8 MB)
 - `$2220-$2223 = 4,5,6,7`: los bancos 00-3F/80-BF siguen siendo los MB 1-4 (programa); C0-FF son los MB 5-8.
@@ -199,14 +199,20 @@ Los demás usan una firma `COP` de un byte. Hay más parejas que firmas: las men
 | El castillo se congela a los pocos minutos | el emulador entrega dos veces el mismo NMI al escribir `$220B`; se ignora si `NMIACK` = 0 |
 | Fallos raros solo en código poco usado | manejador de firma larga ensamblado con el ancho de A equivocado (`.a8`/`.a16`) |
 | Columna gris en el combate con Drácula | **no es un error**: la NES la dibuja igual |
+| Texto de la historia bien, retratos y luna sin dibujar | la rutina está en un banco al que solo se llega con `LDA #banco; JSR $0700; JMP (zp)`: `farcalls()` sigue esas llamadas |
+| Cuelgue al convertir accesos por puntero no vistos | eran datos tomados por código. El código no visto solo puede usar instrucciones que alguna traza haya ejecutado (`used`) |
+| Luna con tiles repetidos, según la partida | la NMI de la historia usa los punteros `$89-$93` del programa. Mientras `$05AA` no es 0 se guardan y se devuelven (`ZPSAVE`, `nmi_out`) |
+| Parada en el rótulo CASTLEVANIA | el juego espera a que la canción llegue a `$0277 >= $18`. Sin el reproductor hay que contarlo: 256 pasos por posición (`SONGPOS`). También lo mira la canción `$25`, que en `$0B` pasa a la `$27`. `song.mjs` guarda las posiciones en `pos` |
+| ROM que no arranca tras mover variables | `$07F4-$07F7` están en uso; de `$07A6-$07FF` busca cada dirección en `src/` antes de usarla |
 
 ## 9. Estado y pendientes
-Medido en snes9x: partida `k`, 14000 fotogramas, 4 vblanks perdidos, los 4 en tirones que el juego ya tiene; `m3` y `menu`, 14000, 1 cada
-una. Escrituras tardías: 0. bsnes: 4200 fotogramas de `k` sin cuelgues.
+Medido en snes9x con la última versión: 14000 fotogramas, `m3` 7 vblanks perdidos y `menu` 3; la partida seguida de portada a castillo (`mash.py`, semilla 24,
+23000 fotogramas), 5. Una versión anterior: `k`, 14000, 4. Escrituras tardías: 0. bsnes: 4200 fotogramas de `k` sin cuelgues, 2439 idénticos (snes9x: 2445).
 - [x] Portada, menús, prólogo, historia, puente, entrada y primeras salas del castillo
 - [x] Idéntico píxel a píxel mientras NES y SNES hacen lo mismo
 - [ ] Puerta del castillo: el mapa va un fotograma por detrás de los sprites
 - [ ] Las cargas duran más que en la NES (de 14 a 22 fotogramas la primera, de 8 a 13 las del castillo), así que la acción se desfasa respecto a la referencia
 - [ ] Resto de zonas del castillo: convertidas por análisis, sin jugar
-- [ ] Final del combate con Drácula: nunca se ha ganado en las pruebas de la SNES
+- [x] Final del combate con Drácula (dos formas), historia con retratos, luna, rótulo, bosque y castillo en una sola partida seguida
+- [ ] Luz de Drácula: mueve más tiles de los que caben por fotograma; el mapa puede tardar unos 10 fotogramas en ponerse al día
 - [ ] Prueba en un FXPAK Pro real
