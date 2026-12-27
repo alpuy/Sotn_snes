@@ -51,6 +51,19 @@ def base(p):
     if b in ES:return 0xe000
     if b in win and (b>>1,) not in Bs:return 0x6000
     return 0x8000+(p&0x2000)
+# program banks no run has opened: they use the mapper or call the fixed bank, and are not an old copy of another one
+import re
+def alike(a,b): x,y=org[a*8192+0xc42:a*8192+8192],org[b*8192+0xc42:b*8192+8192];return sum(p==q for p,q in zip(x,y))/len(x)
+xtra=[]
+_have={b for b,_ in pairs}
+for b in range(256):
+    x=org[b<<14:(b+1)<<14]
+    if b in _have or {2*b,2*b+1}&set(win): continue
+    if len(re.findall(rb'[\x8d\xad\x8e\x8c][\0-\x7f]\x41',x))+len(re.findall(rb'\x20.[\xc0-\xff]',x))<30: continue
+    if max(alike(2*b+1,e) for e in(3,63,127))>.5 or max(alike(2*b,2*h) for h in _have)>.5: continue
+    xtra.append(b)
+    for e in(63,127):pairs[b,e]+=0
+print('program banks never opened, added',xtra)
 PB=collections.defaultdict(set)
 for _b,_e in pairs: PB[_b].add(_e)
 Bs={(b,) for b,_ in pairs}; ES=sorted({e for _,e in pairs})
@@ -106,7 +119,7 @@ def guess(q,least):
         tmp.add(x);st+=succ(x)
     if any(x+k in tmp for x in tmp for k in range(1,LEN[mode(org[x])])):return None
     return tmp if ev>=least and len(tmp)>=4 else None
-code0=set(code);seen0=len(code);tried=set();progs={p>>14 for p in code};end={0x60:1,0x40:1,0x4c:3,0x6c:3}
+code0=set(code);seen0=len(code);tried=set();progs={p>>14 for p in code}|set(xtra);end={0x60:1,0x40:1,0x4c:3,0x6c:3}
 for turn in range(40):
     seeds=[(p+end[org[p]],2) for p in code if org[p] in end]
     if turn==0:seeds+=[(p+1,5) for b in progs for p in range(b<<14,(b+1)<<14) if org[p]==0x60]
@@ -226,6 +239,7 @@ for b in sorted(xb):
 print('pairs seen',len(pairs),'need both halves',need,'with single halves',len(want),'room',len(slots));assert len(want)<=len(slots)
 for k,v in sorted(use.items(),key=lambda q:-sum(q[1])):
     if k not in want and len(want)<len(slots): want.append(k)
+want+=[(b,63 if b<32 else 127) for b in xtra if all(w[0]!=b for w in want)];assert len(want)<=len(slots)
 STUB=bytearray(b'\x60'*16384);STUB[8:14]=bytes([0x4c,0x10,0x80,0x4c,0x14,0x80]);STUB[0x14:0x16]=bytes([2,sig('tick')])
 rom=bytearray(b'\0'*(8<<20)); pt=bytearray(512*len(ES))
 def b8(n):return prg[n*8192:n*8192+8192]
@@ -291,6 +305,7 @@ def alu(op):
     if lo==2:return ['asl','rol','lsr','ror','stx','ldx','dec','inc'][hi]
     return ['','bit','','','sty','ldy','cpy','cpx'][hi]
 L=['sigtab:']+[f'  .addr s{i}' for i in range(len(sigs))]
+tails=set()
 for k,i in sigs.items():
     if isinstance(k,str) and k[:3]=='ext':
         n=int(k[3]);L+=[f's{253+n}:','  .a16','  .i16',f'  ldx #{n}*1024','  jmp s_ext']
@@ -309,6 +324,9 @@ for k,i in sigs.items():
         if m=='abx':L+=['  sta EA','  lda SVX','  and #$ff','  clc','  adc EA']
         if m in('aby','izy'):L+=['  sta EA','  lda SVY','  and #$ff','  clc','  adc EA']
         L+=['  sta EA','  A8']
+    if i>255 and m in('abs','abx','aby') and not(op==0x8d and h==0x41):
+        if o in tails: L+=['  jmp t_'+o];continue      # one copy of the rest for each operation
+        tails.add(o);L+=[f't_{o}:']
     if o in('sta','stx','sty'):
         if op==0x8d and h==0x41:
             L+=['  lda EA','  cmp #$18','  bne :+','  lda 1,s','  cmp BN','  bne :+','  jmp trap_exit',':']
