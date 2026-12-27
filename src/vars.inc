@@ -63,6 +63,7 @@ INTRAP  = $077c          ; an NMI must wait: engine code is running
 PEND    = $077d          ; message of the waiting NMI
 RTIV    = $07f8
 NMIRET  = $07a6          ; 7: the game's NMI handler returns through this stub
+SONGPOS = $0276          ; of the song player: $0277 is read by the end of the story and by song $25
 STORYON = $05aa          ; variable of the game: not 0 while the text and the moon after Dracula run
 ZPSAVE  = $419b70        ; 11: $89-$93 of the main program while an NMI of that scene runs, then the flag
 INNMI   = $07ff          ; S at the entry of the running NMI handler, 0 = none

@@ -85,14 +85,16 @@ def succ(p):
     if op in(0x20,0x4c):o+=target(p,org[p+1]|org[p+2]<<8)
     if op not in(0x4c,0x6c,0x60,0x40):o.append(p+l)
     return o
-traced=set(code); todo=[q for p in code for q in succ(p) if q not in code]; bad=set()
+traced=set(code); used={org[p] for p in traced}    # an instruction that no run has executed anywhere (as ORA (zp,X)) means data
+print('instructions in use',len(used),'indexed indirect',[hex(o) for o in used if mode(o)=='izx'])
+todo=[q for p in code for q in succ(p) if q not in code]; bad=set()
 for q in todo:
     if q in code or q in bad: continue
     tmp=set();st=[q];ok=True
     while st and ok:
         x=st.pop()
         if x in code or x in tmp or x>=PRG:continue
-        if not legal(org[x]) or len(tmp)>6000:ok=False;break
+        if org[x] not in used or len(tmp)>6000:ok=False;break
         tmp.add(x);st+=succ(x)
     if ok:code|=tmp
     else:bad.add(q)
@@ -107,7 +109,7 @@ def guess(q,least):
         x=st.pop()
         if x in tmp:continue
         if x in code:ev+=1;continue
-        if x>=PRG or x in inner or not legal(org[x]) or len(tmp)>1500:return None
+        if x>=PRG or x in inner or org[x] not in used or len(tmp)>1500:return None
         op=org[x];m=mode(op);l=LEN[m];a=org[x+1]|org[x+2]<<8
         if l==3 and op not in(0x20,0x4c,0x6c) and 0x2000<=a<0x6000:
             if not hw(a):return None

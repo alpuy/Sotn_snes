@@ -1746,6 +1746,9 @@ w4152: stz SLEN
 w4180: ldx B
   stx SONGB
   inc TICKS
+  ldx SONGPOS       ; the position of the song, 256 ticks each: the game waits for it
+  inx
+  stx SONGPOS
   rts
 ; the game's call to the song player: A = channels that an effect holds
 music_tick:
@@ -1755,6 +1758,9 @@ music_tick:
   ldx B
   stx SONGB
   inc TICKS
+  ldx SONGPOS       ; the position of the song, 256 ticks each: the game waits for it
+  inx
+  stx SONGPOS
   ldx #0
 : lda #0
   lsr VAL
@@ -1856,6 +1862,8 @@ pfull:              ; every page must be compared whole
   rts
 w4181: lda #1
   sta SONGF
+  ldx #0
+  stx SONGPOS
   rts
 w41fe: sta VOICE
   lda #$d5
