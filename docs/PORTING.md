@@ -204,14 +204,20 @@ Los demás usan una firma `COP` de un byte. Hay más parejas que firmas: las men
 | Luna con tiles repetidos, según la partida | la NMI de la historia usa los punteros `$89-$93` del programa. Mientras `$05AA` no es 0 se guardan y se devuelven (`ZPSAVE`, `nmi_out`) |
 | Parada en el rótulo CASTLEVANIA | el juego espera a que la canción llegue a `$0277 >= $18`. Sin el reproductor hay que contarlo: 256 pasos por posición (`SONGPOS`). También lo mira la canción `$25`, que en `$0B` pasa a la `$27`. `song.mjs` guarda las posiciones en `pos` |
 | ROM que no arranca tras mover variables | `$07F4-$07F7` están en uso; de `$07A6-$07FF` busca cada dirección en `src/` antes de usarla |
-| **Pantalla negra en el FXPAK Pro**, bien en los emuladores | en modo emulación su núcleo SA-1 lee el vector de COP en `$FFFC` (reset) y no en `$FFF4` (`sa1.v`, `exe_mmc_addr_r <= {16'h00FF,...}`). El vector de reset apunta a `entry` (`$E100`): si ve los stubs en `$075B` es el SA-1 y salta a `cop_h`; si no, es el arranque. Ningún código del juego puede empezar en `$E100` (`build.py` lo comprueba) |
+| **Pantalla negra en el FXPAK Pro**, bien en los emuladores | en modo emulación su núcleo SA-1 lee el vector de COP en `$FFFC` (reset) y no en `$FFF4` (`sa1.v`, `exe_mmc_addr_r <= {16'h00FF,...}`). El vector de reset apunta a `entry` (`$E695`): si ve los stubs en `$075B` es el SA-1 y salta a `cop_h`; si no, es el arranque. Ninguna instrucción puede empezar en `$E695` de un banco de programa: `build.py` deja ese byte libre |
+| Cuelgue en la pelea con Drácula, distinto cada vez | la primera versión de esa entrada estaba en `$E100`, donde `build.py` pone rutinas propias. Si un mensaje llegaba al SA-1 justo ahí, `sa1_nmi` lo tomaba por la entrada y el programa saltaba a basura |
+| La imagen se para al empezar cada voz (solo en el FXPAK) | cada búsqueda en el `.msu` lee 16 KB de la tarjeta y el código la esperaba dos veces por voz. Ahora la tabla se lee una vez al arrancar (`W_VTAB`) y la espera no para nada (`W_VON = 2`). Una pista tampoco se pide mientras se abre la anterior |
 | Mensajes perdidos al arrancar | el SA-1 borraba con `$220B` un mensaje enviado antes de tiempo y todo se paraba. `NMIACK` vale 1 hasta que `sa1_reset` termina |
 
 ## 8b. Simular el núcleo del FXPAK
 `tools/fxpak/build.sh FUENTES_SD2SNES SALIDA` compila el Verilog real de su SA-1 con una CPU principal simulada. Uso: `SALIDA/tb sotn.sfc 24 gen/labels.txt`
 (unos 3 s por fotograma). Guarda BW-RAM e I-RAM para compararlas con snes9x (`$41:0000`, 4 KB, y `$41:1800`, 4 KB): en la portada son idénticas.
 La CPU simulada tiene que vaciar las colas (`TQR=TQW`, `MQR=MQW`, `FRDY=0`); si no, solo se convierte la primera imagen.
-No simula la CPU principal, el vídeo, el sonido, el MSU-1 ni los tiempos exactos de la memoria.
+`tools/test/snes9x-fxpak.patch` hace que snes9x se comporte como el FXPAK en partidas largas: `FXCOP=1` (vector de COP en `$FFFC`) y `MSULAT=líneas` (tiempo de
+búsqueda de la tarjeta). Recompila también `sa1cpu.cpp` (`touch`): incluye `cpuops.cpp`. Control: una ROM sin la entrada tiene que salir negra con `FXCOP=1`.
+Prueba cada versión con varias semillas de `mash.py` y latencias distintas (300 a 1100): los fallos de sincronía solo salen así.
+
+El simulador no incluye la CPU principal, el vídeo, el sonido, el MSU-1 ni los tiempos exactos de la memoria.
 
 ## 9. Estado y pendientes
 Medido en snes9x con la última versión: 14000 fotogramas, `m3` 7 vblanks perdidos y `menu` 3; la partida seguida de portada a castillo (`mash.py`, semilla 24,

@@ -151,6 +151,37 @@ reset:
   dex
   bne :-
   jsr spc_boot
+  ; the table of the voice clips (start of the MSU-1 data file), once: a search in the file takes many ms
+  ldx #0
+  lda #0
+: sta f:W_VTAB,x
+  inx
+  cpx #4096
+  bne :-
+  lda $2002
+  cmp #'S'
+  bne @nomsu
+  ldx #0
+  stx $2000
+  stx $2002
+: lda $4212         ; at most two seconds
+  bpl :-
+: lda $4212
+  bmi :-
+  bit $2000
+  bpl @found
+  inx
+  cpx #120
+  bne :--
+  bra @nomsu
+@found:
+  ldx #0
+: lda $2001
+  sta f:W_VTAB,x
+  inx
+  cpx #4096
+  bne :-
+@nomsu:
   ; copy WRAM code
   ldx #0
 : lda f:__WCODE_LOAD__,x
@@ -2186,7 +2217,8 @@ ior:
   .word $ffff,$0000
 ; The SA-1 core of the FXPAK/sd2snes (1.12) takes the vector of COP in E mode from $FFFC instead of $FFF4. So the reset
 ; vector leads to code that serves both: the SA-1 finds the stubs of the I-RAM at $0750, the S-CPU its own RAM.
-; $E100 holds drum samples in every program bank, so no program of the game can be stopped there (see sa1_nmi).
+; $E695: build.py keeps this byte free in every program bank (drum samples of the NES, its helpers live around it),
+; so no program can be stopped there and sa1_nmi knows what it interrupted.
 .segment "ENTRY"
 entry:
   .a8
@@ -2207,7 +2239,7 @@ entry:
   jml f:cop_h+1
 @cold:
   jml f:reset
-.assert .loword(entry) = $e100, error
+.assert .loword(entry) = $e695, error
 .segment "VECTORS"
   .word 0,0,.loword(COPENT),0,0,0,0,0
   .word 0,0,.loword(COPENT),0,0,0,.loword(entry),.loword(brk_h)

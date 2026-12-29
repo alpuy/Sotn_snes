@@ -181,12 +181,13 @@ W_PER   = $0270          ; words, every 4 bytes
 W_V     = $0280
 W_AX    = $0282
 W_WAIT  = $0284
-W_VON   = $0285
+W_VON   = $0285          ; 1 = a clip plays, 2 = the card looks for it
 W_VL    = $0286
 W_VN    = $0288
 W_VW    = $028a
 W_VP    = $028c          ; 16.16
 W_VI    = $0290
+W_VTAB  = $7e2000        ; 512 x offset (4 bytes), chunks (2), 0: the start of the MSU-1 data file
 SPCIMG  = $f70000
 SPCPIT  = $f71000
 SPCPVOL = $f72000

@@ -42,6 +42,8 @@ w_music:
   cmp W_TRK
   beq @vol
 @start:
+  bit $2000         ; the last track is still being opened: ask later
+  bvs @vol
   stz IR+SONGF
   tya
   sta W_TRK
@@ -90,7 +92,14 @@ w_voice:
   sta IR+VSTAT
   rts
 :
-  lda IR+VREQ
+  lda $2000         ; the card looks for the data of a clip (10 ms or more on the FXPAK): never wait for it here
+  bpl :+
+  rts
+: lda W_VON
+  cmp #2
+  bne :+
+  dec W_VON         ; found
+: lda IR+VREQ
   beq @run
   stz IR+VREQ
   jsr w_vstop
@@ -113,35 +122,28 @@ w_voice:
   ora #8
   sta W_VT+1
 : ldx W_VT
-  stx $2000
-  ldx #0
-  stx $2002
-  jsr w_mwait
-  ldy #0
-: lda $2001
-  sta W_VT,y
-  iny
-  cpy #6
-  bne :-
-  ldx W_VT+4
+  rep #$20
+  .a16
+  lda f:W_VTAB+4,x
   beq @none         ; no such clip
-  stx W_VN
-  ldx W_VT
-  stx $2000
-  ldx W_VT+2
-  stx $2002
-  jsr w_mwait
-  ldx #0
-  stx W_VW
-  stx W_VP
-  stx W_VP+2
-  stx W_VI
-  lda #1
+  sta W_VN
+  lda f:W_VTAB,x
+  sta $2000
+  lda f:W_VTAB+2,x
+  sta $2002         ; starts the search
+  stz W_VW
+  stz W_VP
+  stz W_VP+2
+  stz W_VI
+  sep #$20
+  .a8
+  lda #2
   sta W_VON
   lda #$d5
   sta IR+VSTAT
   rts
 @none:
+  sep #$20
   lda #$d4
   sta IR+VSTAT
   rts
@@ -303,14 +305,6 @@ w_vfill:
   dey
   bne @run3
   rts
-
-w_mwait:            ; data seek
-  ldx #0
-: bit $2000
-  bpl :+
-  dex
-  bne :-
-: rts
 
 ; ---- effects
 w_sfx:

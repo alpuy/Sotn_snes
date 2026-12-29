@@ -1,0 +1,62 @@
+--- a/msu1.c	2026-12-27 04:35:39.706517468 +0000
++++ b/msu1.c	2026-12-29 02:49:56.861351949 +0000
+@@ -411,8 +411,15 @@
+ 
+    Bit-exact against ares' readIO/writeIO and MiSTer's MSU.sv. */
+ 
++/* test: MSULAT=lines, how long the card needs for a search */
++long lat_now(void);
++static long lat_d=-1,lat_a=-1; static int lat=-1;
++static long now(void){return lat_now();}
++static void lat_run(void){if(lat<0)lat=getenv("MSULAT")?atoi(getenv("MSULAT")):0;
++	if(lat){MSU1.MSU1_DataBusy=now()<lat_d;MSU1.MSU1_AudioBusy=now()<lat_a;}}
+ uint8_t S9xMSU1ReadPort (uint8_t port)
+ {
++	lat_run();
+ 	switch (port & 7)
+ 	{
+ 		case 0:  /* $2000 STATUS */
+@@ -445,6 +452,7 @@
+ 
+ void S9xMSU1WritePort (uint8_t port, uint8_t byte)
+ {
++	lat_run();if(lat&&(port&7)==3)lat_d=now()+lat;if(lat&&(port&7)==5)lat_a=now()+lat*3;
+ 	switch (port & 7)
+ 	{
+ 		case 0:  /* $2000 seek offset byte 0 */
+--- a/cpuops.cpp	2026-12-27 16:27:55.572814253 +0000
++++ b/cpuops.cpp	2026-12-29 17:59:21.685958566 +0000
+@@ -1,3 +1,4 @@
++#include <stdlib.h>
+ /*****************************************************************************\
+      Snes9x - Portable Super Nintendo Entertainment System (TM) emulator.
+                 This file is licensed under the Snes9x License.
+@@ -2737,6 +2738,12 @@
+ 
+ /* COP ********************************************************************* */
+ 
++#ifdef SA1_OPCODES
++static uint32 fxvec(void){static int v=-1;if(v<0)v=getenv("FXCOP")?1:0;return v?0xFFFC:0xFFF4;}
++#define FXVEC fxvec()
++#else
++#define FXVEC 0xFFF4
++#endif
+ static void Op02 (void)
+ {
+ #ifdef DEBUGGER
+@@ -2769,7 +2776,7 @@
+ 		ClearDecimal();
+ 		SetIRQ();
+ 
+-		addr = S9xGetWord(0xFFF4);
++		addr = S9xGetWord(FXVEC);
+ 	}
+ 
+ 	S9xSetPCBase(addr);
+--- a/cpuexec.cpp	2026-12-27 16:27:55.572814253 +0000
++++ b/cpuexec.cpp	2026-12-29 02:49:56.861365320 +0000
+@@ -443,3 +443,4 @@
+ 			eventname[CPU.WhichEvent], CPU.NextEvent, CPU.Cycles);
+ #endif
+ }
++extern "C" long lat_now(void){return (long)IPPU.TotalEmulatedFrames*262+CPU.V_Counter;}

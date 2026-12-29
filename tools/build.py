@@ -167,7 +167,6 @@ for turn in range(40):
     if not k and turn:break
 print('calls to other banks',len(far),'not followed',sum(q not in code for q in far))
 print('routines never run: instructions added',len(code)-seen0)
-for p in code: assert (base(p),p&0x1fff)!=(0xe000,0x100),('$E100 is the COP entry of the FXPAK (engine.s, ENTRY): the game has code there',hex(p))
 # ---- accesses through a pointer: a trace says which ones reach the hardware. For the ones no run has executed nobody knows,
 # so all of them are converted (the handler takes any address), and the stores that share the pointer with a known one.
 byb=collections.defaultdict(set)
@@ -222,7 +221,8 @@ for x in re.finditer(rb'\x8d\x18\x41(?=\x20[\x20-\x3f]\x07|\x68\x85\xa5)',org):
 DIRTY=int(re.search(r'^DIRTY\s*=\s*\$(\w+)',open(src+'/vars.inc').read(),re.M)[1],16)
 ROWF=int(re.search(r'^ROWF\s*=\s*\$(\w+)',open(src+'/vars.inc').read(),re.M)[1],16)
 z0,z1=max(((m.start(),m.end()) for m in re.finditer(rb'\0+',org[3*8192:3*8192+0xc40])),key=lambda q:q[1]-q[0])
-zone={(3,63,127):[z0+2,z1],(63,):[0,z0+2],(127,):[0,z0+2]}   # the boot bank has something below z0
+ENTRY=z0+2; assert ENTRY==0x695,'engine.s and rom.cfg: the COP entry of the FXPAK has to be at $E000+%x'%ENTRY
+zone={(3,63,127):[z0+3,z1],(63,):[0,z0+2],(127,):[0,z0+2]}   # the boot bank has something below z0
 def native(st,es):
     for k in ((es,(3,63,127)) if es in zone else ((3,63,127),)):
         v,end=zone[k]
@@ -267,6 +267,8 @@ for (op,a,oam,es),(c,ps) in sorted(groups.items(),key=lambda q:-q[1][0]/8 if q[0
     q=st and native(st,es)
     if not q:nm+=c;continue
     for p in ps:prg[p:p+3]=q;nn+=1
+for e in(3,63,127):                         # an interrupt at the COP entry must never mean the program (engine.s, sa1_nmi)
+    assert e*8192+ENTRY not in code; prg[e*8192+ENTRY]=0xdb
 print('native sites',nn,'left to COP',nm,'free',{k:v[1]-v[0] for k,v in zone.items()})
 # the helper at $0700
 for x in re.finditer(rb'(?<!\x68)\x85\xa5(\x09\x20)?\x8d\x18\x41\xa5\xa5\x60',org):
