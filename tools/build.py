@@ -167,6 +167,7 @@ for turn in range(40):
     if not k and turn:break
 print('calls to other banks',len(far),'not followed',sum(q not in code for q in far))
 print('routines never run: instructions added',len(code)-seen0)
+for p in code: assert (base(p),p&0x1fff)!=(0xe000,0x100),('$E100 is the COP entry of the FXPAK (engine.s, ENTRY): the game has code there',hex(p))
 # ---- accesses through a pointer: a trace says which ones reach the hardware. For the ones no run has executed nobody knows,
 # so all of them are converted (the handler takes any address), and the stores that share the pointer with a known one.
 byb=collections.defaultdict(set)

@@ -197,6 +197,8 @@ w_main:
   bpl :-
   lda #$ff
   sta W_PTICK
+  lda #1            ; no message before the SA-1 can take it: it clears this when it is ready
+  sta IR+NMIACK
   stz $2200         ; start the SA-1
 frame:
 : lda $4210         ; vblank began since the last look (and is not over)
@@ -905,6 +907,7 @@ sa1_reset:
   lda #$10
   sta $220b
   sta $220a
+  stz NMIACK        ; ready for messages
   ldx $fffc         ; DBR = first pair bank
   stx EA
   lda CURB
@@ -1042,6 +1045,17 @@ sa1_nmi:
   beq @old          ; again when $220B is written to clear the flag of the DMA
   lda f:INTRAP
   bne @defer
+  lda 5,s           ; stopped before the first instruction of the entry: as if it were in the stub
+  cmp #>entry
+  bne :+
+  lda 4,s
+  cmp #<entry
+  bne :+
+  lda #<COPENT
+  sta 4,s
+  lda #>COPENT
+  sta 5,s
+:
   lda f:$002301
   and #$0f
   sta f:PEND
@@ -2161,13 +2175,39 @@ ior:
   rts
 
 .include "sigs.inc"
+.segment "CODE2"
 .include "convert.s"
+.segment "CODE"
 .include "tables.inc"
 
 .segment "HEADER"
   .byte "SOTN NES SA1 DEMO    "
   .byte $23,$35,$0d,$07,$01,$33,$00
   .word $ffff,$0000
+; The SA-1 core of the FXPAK/sd2snes (1.12) takes the vector of COP in E mode from $FFFC instead of $FFF4. So the reset
+; vector leads to code that serves both: the SA-1 finds the stubs of the I-RAM at $0750, the S-CPU its own RAM.
+; $E100 holds drum samples in every program bank, so no program of the game can be stopped there (see sa1_nmi).
+.segment "ENTRY"
+entry:
+  .a8
+  .i8
+  inc INTRAP
+  jmp @who
+  .res 2
+@who:
+  pha
+  lda COPENT
+  cmp #$ee
+  bne @cold
+  lda COPENT+3
+  cmp #$5c
+  bne @cold
+  lda COPENT+6
+  bne @cold
+  jml f:cop_h+1
+@cold:
+  jml f:reset
+.assert .loword(entry) = $e100, error
 .segment "VECTORS"
   .word 0,0,.loword(COPENT),0,0,0,0,0
-  .word 0,0,.loword(COPENT),0,0,0,.loword(reset),.loword(brk_h)
+  .word 0,0,.loword(COPENT),0,0,0,.loword(entry),.loword(brk_h)
