@@ -1,7 +1,7 @@
 # SotN NES → SNES (SA-1 + MSU-1)
 
 Convierte tu propia ROM de *Castlevania: Symphony of the Night* para NES (port de Elrinth, mapper 666,
-**v0.948**) en una ROM de SNES. El código 6502 original del juego se ejecuta tal cual en el SA-1;
+**v0.966**) en una ROM de SNES. El código 6502 original del juego se ejecuta tal cual en el SA-1;
 solo se sustituyen los accesos al hardware de la NES. Aquí no hay datos del juego.
 
 Alcance: probado desde el aviso inicial hasta las primeras salas del castillo. El resto está convertido por análisis del código,

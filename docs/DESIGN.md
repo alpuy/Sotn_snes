@@ -20,7 +20,7 @@ fotograma, se descarta el siguiente.
 Modo 0, 224 líneas (líneas 8-231 de la NES). `convert.s` traduce nametables, sprites y paletas a colas en BW-RAM.
 
 ## Sonido
-- Música: pistas 1 (menús), 2 (prólogo) y 3 (combate), elegidas por el banco del reproductor original.
+- Música: la pista es el byte bajo del banco del reproductor original (`$10A` → `sotn-10.pcm`).
 - Efectos: registros 2A03 → 4 voces del DSP (envolvente, longitud y barrido en la S-CPU).
 - Voces: BRR a 12 kHz por un anillo de 9 KB; bajan la música a 10/16 como el mapper.
 

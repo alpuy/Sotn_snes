@@ -1,7 +1,7 @@
 # Guía para repetir el port con una versión nueva del juego
 
-Notas de trabajo: qué se descubrió, qué depende de la versión y cómo rehacerlo. Versión actual: **v0.948** (CRC
-`BFDE3134`; mapper 666, 8 MB PRG + 8 MB CHR); antes, v0.874. Las secciones sin otra indicación valen para las dos. El reparto general está en [DESIGN.md](DESIGN.md).
+Notas de trabajo: qué se descubrió, qué depende de la versión y cómo rehacerlo. Versión actual: **v0.966** (CRC
+`EDF6C782`; mapper 666, 8 MB PRG + 8 MB CHR); antes, v0.948 (`BFDE3134`) y v0.874. Las secciones sin otra indicación valen para todas. El reparto general está en [DESIGN.md](DESIGN.md).
 
 ## 1. Preparación
 | Qué | Uso |
@@ -32,8 +32,9 @@ Con bsnes no uses `LOGF`: ese núcleo no expone la memoria y el programa se cier
 4. Extrae las capas de fondo de todas las salas: `python3 -I tools/laytab.py juego.nes data/tracelay.json`.
 5. Compara el mapper de `s2.js` con el anterior (`diff`): la v0.948 añadió una unidad entera (`$4200`, sección 6c). `build.py` no avisa de eso.
 6. Construye y ejecuta `run.sh`. Mira `MISSC` (banco de programa ausente), `gfx misses` y `dropped vblanks`.
-7. Compara con la NES (sección 5) antes de publicar.
-8. Regraba la música y extrae otra vez las voces (sección 3).
+7. Mira si el juego usa ahora alguna variable del motor (sección 3, I-RAM): fue el primer fallo de la v0.966.
+8. Compara con la NES (sección 5) antes de publicar.
+9. Regraba la música y extrae otra vez las voces (sección 3).
 
 ## 3. Lo que depende de la versión
 **Bancos fijos ($E000).** El juego son **dos programas**: prólogo y castillo.
@@ -44,6 +45,8 @@ Con bsnes no uses `LOGF`: ese núcleo no expone la memoria y el programa se cier
 | Prólogo (Richter) | 63 (22 copias) | 2 | `8bf6 c2f6 16f8` |
 | Castillo (Alucard) | 127 (64 copias) | **66** | `6df5 e0ff a1f6` |
 
+En la v0.966 los vectores de los dos programas son `30f5 e0ff 61f6`.
+
 Las copias solo cambian en `$E000-$EC41`, que son muestras de batería (DMC). Como la batería va en la pista MSU-1, basta una
 copia de cada una (`EFAM`, `canon`). Eso redujo la ROM de 127 huecos a 54. Al ganar el prólogo el juego salta a `$FFED`
 (`lda #$7f; sta $411e; jmp $f5b1`).
@@ -52,7 +55,7 @@ copia de cada una (`EFAM`, `canon`). Eso redujo la ROM de 127 huecos a 54. Al ga
 efectos). Se sustituyen por un banco con `COP 'tick'`. El número de banco identifica la canción, y **su byte
 bajo es el número de pista MSU-1**: `$10A` → `sotn-10.pcm`. Todos los bancos de canción empiezan por `MSTREAM1`; hay 203, pero
 el juego solo pide unas 48. Se encuentran buscando las llamadas a la rutina que inicia una canción (`85 90 8d 79 02`; en v0.874
-`$F82E` en el prólogo y `$F93A` en el castillo; en v0.948 `$F7BD` y `$F8FD`) y mirando qué carga en A:
+`$F82E` en el prólogo y `$F93A` en el castillo; en v0.948 `$F7BD` y `$F8FD`; en v0.966 `$F7B4` y `$F910`) y mirando qué carga en A:
 
 | Origen | Canciones |
 |---|---|
@@ -64,12 +67,13 @@ el juego solo pide unas 48. Se encuentran buscando las llamadas a la rutina que 
 `tools/songs.sh juego.nes rec` graba la lista (es una constante del script: revísala en cada versión). De una en una: `tools/song.mjs juego.nes 122 400 rec/22` toca una sin necesidad de llegar a ella jugando y encuentra el bucle
 exacto comparando lo que escribe el reproductor en cada paso (exige un periodo entero y al menos 3600 pasos: con menos, un pasaje
 repetido parece el bucle); `tools/pcm.py rec salida` crea las pistas. Usadas en las pruebas: `$10A` portada, `$102` prólogo,
-`$116` combate, `$122` castillo, `$166` historia.
+`$116` combate, `$122` castillo, `$166` historia. La lista de la v0.966 es la misma. **El exterior del castillo no lleva música**: la NES tampoco pide
+ninguna hasta la `$122`, ya dentro.
 
 **Rutinas copiadas a RAM.** El juego copia a `$0700-$073F` sus rutinas de cambio de banco y cada programa tiene una versión
 distinta. `build.py` busca `sta $4118` seguido de `jsr $072x` o de `pla; sta $a5` y lo parchea en la ROM de origen.
 
-**I-RAM libre para el motor:** cambia en cada versión (la v0.948 obligó a mover variables). La lista vigente está en `src/vars.inc`. Compruébala con
+**I-RAM libre para el motor:** cambia en cada versión (la v0.948 obligó a mover variables). La lista vigente está en `src/vars.inc`. La v0.966 usa además `$07BD-$07BF`: `CTRL` pasó a `$07A6` y `E` a `$07F4`. Compruébala con
 el campo `ramfree` de las trazas antes de mover nada en `src/vars.inc`.
 
 **Direcciones usadas solo en las pruebas:** `$74` vida de Richter, `$05E1` vida del jefe.
@@ -196,6 +200,18 @@ La regla de la paleta se aplica solo entre la capa 0 y la 1, y por celdas entera
 `tools/test/laychk.py juego.nes estado…` compara los mapas de la VRAM con la ROM. Unas celdas mal en la última columna solo están en camino.
 `LAYERS=0` en `play.mjs` desactiva la unidad en la NES.
 
+### Cambios para la v0.966
+- El desplazamiento fino de las capas sale del X fino de la PPU, no de `$4204`.
+- **Caché de tiles por rondas:** `LGEN` es la ronda actual y `LGOLD` la anterior, cuyos tiles se conservan hasta redibujarlo todo. `LROUND = 480` huecos por ronda.
+  Una columna se vuelve a dibujar en cada imagen (`LSCRB`) para corregir restos.
+- **Capa que vuelve:** se dibuja oculta y se enseña cuando la CPU principal ha pasado ese punto de la cola (`LWAIT`). Si no, se ven ladrillos de otra sala.
+- **Bancos usados a la vez por las capas y por el fondo normal** (el 131, por ejemplo): cada uno necesita su formato, así que se guardan dos veces. `LMAP` (`$F7:B000`) da a las capas el número de la copia.
+- **IRQ de línea que el programa aún no permite:** espera en `LINEP`. `WPEND` recuerda una ventana de `$6000` cuyo `$4106` está escrito y `$4116` no.
+- La imagen de `WCODE` está en el último banco (`WIMG`, `$F7:C000`): ya no cabía en `CODE`.
+- **Filas del mapa:** `MQ` guarda la dirección de la fila, no sus datos. `ROWP` marca las que ya esperan para no encolarlas otra vez, y `w_upload` une dos filas
+  con una sin cambios en medio en un solo DMA. La cinta del relato reescribe unas 24 filas por fotograma: sin esto la cola crecía y las perforaciones salían cortadas.
+- `build.py`: la decodificación estática no cruza instrucciones ejecutadas (`cut`). El juego parchea bytes en mitad de una instrucción.
+
 ## 7. Mapa de la ROM (8 MB)
 - `$2220-$2223 = 4,5,6,7`: los bancos 00-3F/80-BF siguen siendo los MB 1-4 (programa); C0-FF son los MB 5-8.
 - Desde `$C0:0000`: bancos gráficos de 4 KB hacia arriba y ventanas de 8 KB hacia abajo.
@@ -237,6 +253,16 @@ La regla de la paleta se aplica solo entre la capa 0 y la 1, y por celdas entera
 | Pantalla azul tras un relámpago (v0.948) | la NMI entraba entre dos escrituras de `$2006` y el alternador quedaba al revés. Se guarda y se devuelve (`WTOG`, `TREG+1`) |
 | Texto de la barra ausente al arrancar | `LGEN` = 0 hacía pasar por ocupados todos los huecos de tiles; empieza en 1 |
 
+| Cuelgue o imagen parada al azar, al estrenar un banco gráfico | `getidx` devuelve el índice en A de 8 bits y el byte alto es basura; `tax` lo copia entero y `sta IUSE,x` escribía `FRAMEC` hasta 64 KB más allá, por ejemplo en la longitud de un tramo de `TQ`. Se limpia con `xba; lda #0; xba`. **El fallo estaba en todas las versiones anteriores** |
+| Menú que salta un fotograma (v0.966) | `WTAG` se solapaba con `XFINE` |
+| Salto a `$F1D0` | byte parcheado en mitad de una instrucción, alcanzado desde copias viejas de un banco (`cut`) |
+| Letras que faltan en la barra | `alloc2` no usaba los huecos hasta `LEND` |
+
+**Encontrar quién pisa un dato:** guarda el estado en varios fotogramas, recorre el anillo `TQ` hasta el primer tramo imposible y vigila ese byte con `SA1WATCH`.
+Si no aparece nadie, compara el valor con los contadores (`FRAMEC`): así se halló el fallo del índice.
+`win [248,327]` en `miss.py` es un paso intermedio entre dos escrituras y no importa.
+| Negro al arrancar en el simulador del FXPAK (v0.966), bien en snes9x | `NMIACK` se ponía a 0 antes del `jml` al juego: un mensaje en ese hueco volvía al banco 0. Ahora el arranque sale por `EXSTUB`, como cualquier trampa. **Pasa siempre el simulador (30 fotogramas) antes de publicar** |
+
 ## 8b. Simular el núcleo del FXPAK
 `tools/fxpak/build.sh FUENTES_SD2SNES SALIDA` compila el Verilog real de su SA-1 con una CPU principal simulada. Uso: `SALIDA/tb sotn.sfc 24 gen/labels.txt`
 (unos 3 s por fotograma). Guarda BW-RAM e I-RAM para compararlas con snes9x (`$41:0000`, 4 KB, y `$41:1800`, 4 KB): en la portada son idénticas.
@@ -248,10 +274,12 @@ Prueba cada versión con varias semillas de `mash.py` y latencias distintas (300
 El simulador no incluye la CPU principal, el vídeo, el sonido, el MSU-1 ni los tiempos exactos de la memoria.
 
 ## 9. Estado y pendientes
-Medido en snes9x con la última versión: 14000 fotogramas, `m3` 7 vblanks perdidos y `menu` 3; la partida seguida de portada a castillo (`mash.py`, semilla 24,
-23000 fotogramas), 5. Una versión anterior: `k`, 14000, 4. Escrituras tardías: 0. bsnes: 4200 fotogramas de `k` sin cuelgues, 2439 idénticos (snes9x: 2445).
+v0.966, snes9x imitando al FXPAK (`FXCOP=1`), partidas seguidas de portada a castillo: `f1` (16500 fotogramas, `MSULAT=1100`) y `f2` (19500, `MSULAT=300`),
+29 vblanks perdidos en cada una, ningún cuelgue y ningún banco gráfico ausente. `k` (4200 fotogramas): 2050 idénticos a la NES; el port de la v0.948 daba 2444.
+Una misma ROM puede no fallar en una partida y sí en otra: ejecuta siempre `k`, `f1` y `f2`.
 - [x] Portada, menús, prólogo, historia, puente, entrada y primeras salas del castillo
-- [x] Idéntico píxel a píxel mientras NES y SNES hacen lo mismo
+- [x] Intro y menús idénticos píxel a píxel salvo imágenes sueltas
+- [ ] Cinta del relato: alguna perforación sale aún con un borde irregular durante unos fotogramas
 - [ ] Puerta del castillo: el mapa va un fotograma por detrás de los sprites
 - [ ] Las cargas duran más que en la NES (de 14 a 22 fotogramas la primera, de 8 a 13 las del castillo), así que la acción se desfasa respecto a la referencia
 - [ ] Resto de zonas del castillo: convertidas por análisis, sin jugar

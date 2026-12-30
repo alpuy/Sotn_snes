@@ -1183,18 +1183,26 @@ sa1_reset:
   lda #$10
   sta $220b
   sta $220a
-  stz NMIACK        ; ready for messages
+  lda #1            ; the game starts like the end of a trap: a message that comes before its first
+  sta INTRAP        ; instruction waits in PEND (it used to return to bank 0: black screen)
   ldx $fffc         ; DBR = first pair bank
   stx EA
-  lda CURB
-  sta EA+2
   ldx #0
   txy
   sep #$30
+  .i8
   sec
   xce
+  lda EA+1
+  pha
+  lda EA
+  pha
+  lda #$34
+  pha
   lda #0
-  jml [EA]
+  pha
+  stz NMIACK        ; ready for messages
+  jml [EXITV]
   .i16
 
 stubs:              ; COPENT and EXSTUB run from I-RAM, visible in every program bank
