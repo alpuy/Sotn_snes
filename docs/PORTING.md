@@ -234,6 +234,8 @@ del castillo. El fondo de la NES (suelo y barra) y los sprites siguen por el cam
 - Suelo con el desplazamiento de la barra durante un fotograma (**también en las versiones sin salas nativas**): el manejador del juego llegaba después de la línea 100 y nadie
   mandaba ya la IRQ de línea. `w_poll` la manda hasta la línea 150, y si aun así falta se conserva el desplazamiento anterior una vez (`LATESC`).
 
+- Sprites rotos solo en la versión `DEBUG`: el anillo de `mark` (`$41:B500`) pisaba `SOWN` (`$41:B800`). Ahora tiene 128 entradas.
+
 **Medido** (`k`, 4200 fotogramas, snes9x imitando al FXPAK): 8 vblanks perdidos. En los primeros 3700, la versión sin salas nativas perdía 26. En la escena quieta del exterior
 todas las imágenes son idénticas a la NES, en snes9x y en bsnes.
 

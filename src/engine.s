@@ -335,7 +335,7 @@ w_mark:             ; ring of 8-byte records: event, picture, line
   pha
   lda f:$41b400
   A16
-  and #$ff
+  and #$7f          ; ($b500-$b6ff: the owners of the sprite tiles are at $b800)
   asl
   asl
   tax
