@@ -1248,7 +1248,8 @@ cop_h:
   lda a:$0000,x     ; signature, following byte
   sta SIG
 .ifdef DEBUG
-  ldx $07f4
+  lda f:$41b22e+$38
+  tax
   sta f:$41b002,x
   lda 3,s
   sta f:$41b000,x
@@ -1260,7 +1261,7 @@ cop_h:
   clc
   adc #8
   and #$ff
-  sta $07f4
+  sta f:$41b22e+$38
   lda SIG
 .endif
   and #$00ff

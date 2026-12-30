@@ -1,4 +1,5 @@
-; I-RAM that the game leaves alone: $0746-$076C (it only clears it at the start: build.py), $07B4-$07BB, $07BD-$07FF.
+; I-RAM that the game leaves alone: $0746-$076C (it only clears it at the start: build.py), $07A6, $07B4-$07BB, $07C0-$07FF
+; (v0.966 took $07BD-$07BF).
 ; v0.874 also left $0770-$077F and $07A6-$07B3, v0.948 does not. No room is left: what is not a stub or shared belongs in $41:B2xx
 IR      = $3000          ; the same RAM seen from the S-CPU
 EXITV   = $0746
@@ -16,7 +17,7 @@ CONVB   = $07f7          ; 1 while convert runs
 ENTSTUB = $07ec          ; 6: enters a handler of the game (E mode, in the game's bank)
 ENTP    = $07f2          ; its address
 COPENT  = $0758          ; 7 (one byte after VAL is spare: some writes are 16-bit)
-CTRL    = $07bd
+CTRL    = $07a6
 MASK    = $07fb
 WTOG    = $07cb
 XFINE   = $b236
@@ -31,7 +32,7 @@ DIRTY   = $07b9
 ATTRD   = $b234
 PALD    = $b235
 B       = $07e2
-E       = $07be
+E       = $07f4
 BN      = $07c0
 EN      = $07c2
 MISSC   = $41b228

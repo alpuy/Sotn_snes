@@ -88,13 +88,15 @@ def succ(p):
 traced=set(code); used={org[p] for p in traced}    # an instruction that no run has executed anywhere (as ORA (zp,X)) means data
 print('instructions in use',len(used),'indexed indirect',[hex(o) for o in used if mode(o)=='izx'])
 todo=[q for p in code for q in succ(p) if q not in code]; bad=set()
+# old copies of banks call addresses of an old fixed bank: never decode across an instruction that has been executed
+cut={p+k for p in traced for k in range(1,LEN[mode(org[p])])}
 for q in todo:
     if q in code or q in bad: continue
     tmp=set();st=[q];ok=True
     while st and ok:
         x=st.pop()
         if x in code or x in tmp or x>=PRG:continue
-        if org[x] not in used or len(tmp)>6000:ok=False;break
+        if org[x] not in used or len(tmp)>6000 or x in cut or any(x+k in traced for k in range(1,LEN[mode(org[x])])):ok=False;break
         tmp.add(x);st+=succ(x)
     if ok:code|=tmp
     else:bad.add(q)
@@ -167,6 +169,7 @@ for turn in range(40):
     if not k and turn:break
 print('calls to other banks',len(far),'not followed',sum(q not in code for q in far))
 print('routines never run: instructions added',len(code)-seen0)
+print('instructions that overlap',sum(p+k in code for p in code for k in range(1,LEN[mode(org[p])])),'with executed ones',sum(p in cut for p in code))
 # ---- accesses through a pointer: a trace says which ones reach the hardware. For the ones no run has executed nobody knows,
 # so all of them are converted (the handler takes any address), and the stores that share the pointer with a known one.
 byb=collections.defaultdict(set)
