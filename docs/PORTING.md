@@ -212,6 +212,31 @@ La regla de la paleta se aplica solo entre la capa 0 y la 1, y por celdas entera
   con una sin cambios en medio en un solo DMA. La cinta del relato reescribe unas 24 filas por fotograma: sin esto la cola crecía y las perforaciones salían cortadas.
 - `build.py`: la decodificación estática no cruza instrucciones ejecutadas (`cut`). El juego parchea bytes en mitad de una instrucción.
 
+## 6d. Salas dibujadas de forma nativa (rama `claude/video-nativo`)
+En vez de seguir celda a celda lo que piden las tres capas, la sala entera se prepara en el PC y la CPU principal la copia de la ROM a la VRAM. Primera sala: el exterior
+del castillo. El fondo de la NES (suelo y barra) y los sprites siguen por el camino general.
+
+- `data/native.json`: salas -> 3 capas -> familias `[flags, mapa, bloques]` y sus tiles. Se obtienen con `node tools/test/layregs.mjs pad desde hasta`.
+- `tools/native.py` genera tiles sin repetir y mapas de 64x32 (85 KB, encima de los bancos gráficos; `NATK` en `build.py`) y un directorio en `$F7:D400`.
+  Tres clases de familia: fija (cielo, árboles), varios juegos de tiles con el mismo mapa (la puerta, 28 dibujos) y páginas de un mapa alto (el lobo, 16 posturas; la elige
+  el desplazamiento vertical).
+- `src/native.s` (SA-1): si **todas** las capas activas están en el directorio, publica en `NWANT` qué debe haber en la VRAM y el desplazamiento. Si falta una, vuelve al
+  sistema general. Al entrar, la capa dividida deja libres los huecos de la sala (`NLIM`) y se espera a que la cola se vacíe.
+- `w_native` (CPU principal): compara `NWANT` con lo que ya hay y copia lo que falta. No hay colas: si una imagen se pierde, la siguiente lo arregla.
+- **Regla de la paleta:** los huecos de un árbol sobre el cielo tienen que ser negros (`"mask"`). Se pintan con el color que ese tile no usa, y las paletas 4-7 de BG3 son copias
+  con ese color en negro. Quedan 14 celdas con los tres colores y hueco. Si la capa de detrás tiene la misma paleta, sí se ve por el hueco.
+- Límites: mapas de 64x32 celdas como mucho, y los tiles de las tres capas y la barra comparten 895 huecos (aquí 659 y 236).
+- `NONATIVE=1` al construir desactiva todo.
+
+**Errores que salieron**
+- El lobo sigue dentro del castillo, en una sala que no es nativa: sus bancos deben seguir en la ROM también en el formato general, o sale una trama de puntos.
+- Al cambiar de dibujo no se oculta la capa hasta que lleguen los datos: la puerta parpadeaba.
+- Suelo con el desplazamiento de la barra durante un fotograma (**también en las versiones sin salas nativas**): el manejador del juego llegaba después de la línea 100 y nadie
+  mandaba ya la IRQ de línea. `w_poll` la manda hasta la línea 150, y si aun así falta se conserva el desplazamiento anterior una vez (`LATESC`).
+
+**Medido** (`k`, 4200 fotogramas, snes9x imitando al FXPAK): 8 vblanks perdidos. En los primeros 3700, la versión sin salas nativas perdía 26. En la escena quieta del exterior
+todas las imágenes son idénticas a la NES, en snes9x y en bsnes.
+
 ## 7. Mapa de la ROM (8 MB)
 - `$2220-$2223 = 4,5,6,7`: los bancos 00-3F/80-BF siguen siendo los MB 1-4 (programa); C0-FF son los MB 5-8.
 - Desde `$C0:0000`: bancos gráficos de 4 KB hacia arriba y ventanas de 8 KB hacia abajo.

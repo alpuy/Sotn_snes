@@ -37,6 +37,7 @@ layers:
   .i16
   lda a:.loword(REG42)
   bmi :+
+  stz a:NBAN
   lda a:.loword(LOON)
   beq *+5
   jsr l_off
@@ -81,7 +82,10 @@ layers:
   stz a:.loword(LOON)
   rts
 : A16
-  ldx #4
+  jsr n_layers
+  bcc :+
+  jmp @end
+: ldx #4
 @layer:
   stx z:LI
   txa

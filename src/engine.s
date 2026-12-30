@@ -362,6 +362,19 @@ w_poll:             ; message 5: convert the map, if the game has finished its w
   lda W_ASK
   bne @r
   phx
+  jsr w_slen        ; a picture that is late: its scanline IRQ is still to come, the scroll is the one of the status bar
+  beq :+
+  bcs :+
+  ldx #150
+  jsr w_past
+  bcs :+
+  lda IR+NMIACK
+  ora IR+INNMI
+  bne @n
+  lda #$13
+  jsr w_send
+  bra @n
+:
   stz IR+IDLEF
   lda #$15
   jsr w_send
@@ -556,6 +569,7 @@ w_upload:
   bne :-
 @nopal:
   jsr w_regs
+  jsr w_native
   ; tiles: runs of data in a ring
   ldx #$1801
   stx $4300
@@ -1078,6 +1092,112 @@ vrow:
   inx
   inx
   rts
+; native rooms (native.s): what VRAM should hold (NWANT) against what it holds (W_NH). The data goes straight from the ROM
+w_native:
+  .a8
+  lda f:NSTATE+$410000
+  cmp #3
+  beq @on
+  lda W_NON
+  beq @r
+  stz W_NON
+  ldx #23           ; VRAM belongs to others now
+: stz W_NG,x
+  dex
+  bpl :-
+  A16
+  lda #0
+  ldx #10
+: sta f:NDONE+$410000,x
+  dex
+  dex
+  bpl :-
+  A8
+@r: rts
+@on:
+  inc W_NON
+  bne :+
+  inc W_NON
+: ldx #$2200
+  stx $4300
+  lda #80
+  sta $2121
+  ldx #NPALX
+  jsr palblk
+  ldx #$1801
+  stx $4300
+  ldx #0
+@job:
+  A16
+  lda f:NWANT+$410000,x
+  beq @next
+  cmp W_NH,x
+  beq @next
+  cmp W_NG,x
+  beq @go
+  sta W_NG,x        ; another one
+  sta W_NP,x
+  lda #0
+  sta W_NH,x
+  cpx #6            ; (the next picture of a layer: the last one stays until its data is over it)
+  bcs @go
+  sta f:NDONE+$410000,x
+  sta W_NH+6,x      ; its pictures go to the same place
+  sta W_NG+6,x
+  sta f:NDONE+$410006,x
+@go:
+  txy
+  ldx W_NP,y
+  lda f:$f70000,x
+  bne @chunk
+  tyx
+  lda W_NG,x
+  sta W_NH,x
+  sta f:NDONE+$410000,x
+@next:
+  .a16
+  A8
+  inx
+  inx
+  cpx #12
+  bne @job
+  rts
+@chunk:
+  .a16
+  sta $4305
+  lda f:$f70006,x
+  sta $2116
+  lda f:$f70002,x
+  sta $4302
+  A8
+  lda f:$f70004,x
+  sta $4304
+  lda W_FREE
+  bne :+
+  lda $213f         ; 1 KB takes 6 lines
+  lda $2137
+  lda $213d
+  xba
+  lda $213d
+  lsr
+  bcs @r2
+  xba
+  cmp #225
+  bcc @r2
+  cmp #251
+  bcs @r2
+: lda #1
+  sta $420b
+  A16
+  txa
+  clc
+  adc #8
+  sta W_NP,y
+  tyx
+  bra @go
+@r2:
+  .a8
+  rts
 palblk:
   stx $4302
   lda #$41
@@ -1256,6 +1376,13 @@ nmi_out:            ; E mode, registers and interrupt frame of the interrupted p
   .i16
 
 regs_init:
+  A16
+  lda #0
+  sta f:NSTATE+$410000
+  sta f:NBAN+$410000
+  lda #LEND
+  sta f:NLIM+$410000
+  A8
   jsr pfull
   lda #1            ; (tile cache of the layers: 0 would be the mark of every slot)
   sta f:LGEN+$410000
@@ -2553,6 +2680,7 @@ ior:
 .include "convert.s"
 .segment "CODE"
 .include "layers.s"
+.include "native.s"
 .include "tables.inc"
 
 .segment "HEADER"

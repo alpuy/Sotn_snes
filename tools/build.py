@@ -337,6 +337,9 @@ seen4=len(c4);seenw=len(win);wide=[w for w in near(win,1024) if min(abs(w-y) for
 win+=wide[:max(0,min(100,0x1ae-(len(c4)+1)//2)-len(win))]
 # the banks of the three layers ($4210..: map, blocks, tiles), for the whole of each map that a run has shown
 lay={tuple(l) for t in T for l in t.get('lay',())};raw=set()
+import native
+NAT=json.load(open(here+'/../data/native.json'))['scenes'] if not os.environ.get('NONATIVE') else []
+# (their banks stay in the ROM for the general way too: the wolf goes on into a room that is not native)
 def cb(a): return chr_[a%len(chr_)]
 for q,f,o,u in lay:
     c=16<<(q&7);l=16<<(q>>3&7);ids=set(chr_[f<<8:(f<<8)+c*l]);raw|=set(range(f>>4,((f<<8)+c*l-1>>12)+1))
@@ -350,7 +353,8 @@ free=(y for y in range(2047,0,-1) if y not in c4 and y not in raw);alias={x:next
 raw=set(plain);rom[0x77b000:0x77c000]=b''.join(struct.pack('<H',alias.get(x,x)) for x in range(2048))
 def gfx(x): x=plain.get(x,x);return chr_[x*4096:x*4096+4096]
 c4|=raw;seen4=len(c4);chr_+=b'\0'*4096;zero=len(chr_)//4096-1;c4.add(zero)   # a blank one for what is missing
-order=sorted(c4)+near(c4,zero);fslot=[k for k in slots[len(want):] if k>=0x80];big=min(0x330,2*(0x1ae-len(win)));room=big+8*len(fslot);idx={};c4=[];full={}
+NATK=22
+order=sorted(c4)+near(c4,zero);fslot=[k for k in slots[len(want):] if k>=0x80];big=min(0x330,2*(0x1ae-len(win)))-(NATK if NAT else 0);room=big+8*len(fslot);idx={};c4=[];full={}
 for x in order:
     s=gfx(x),x in raw
     if s not in idx:
@@ -373,6 +377,14 @@ for i,w in enumerate(win):                  # 8K window banks fill the space bel
     q=0x1af-i;rom[0x400000+q*8192:0x402000+q*8192]=b8(w);rom[0x77e000+w*2:0x77e002+w*2]=struct.pack('<H',q|0x8000)
 assert min(len(c4),big)/2+len(win)<0x1af
 print('graphic banks',seen4,'seen,',len(full),'reachable in',len(c4),'| window banks',seenw,'seen,',len(win),'stored')
+# ---- the rooms in the format of the SNES (native.py): above the graphic banks
+npos=[0x400000+big*4096]
+def nwhere(n):
+    if (npos[0]&0xffff)+n>0x10000:npos[0]=(npos[0]|0xffff)+1
+    npos[0]+=n;assert npos[0]<=0x400000+(big+NATK)*4096;return npos[0]-n
+ndir,npcs,nst=native.build(chr_,NAT,nwhere);assert not any(rom[0x77d400:0x77e000]);rom[0x77d400:0x77d400+len(ndir)]=ndir
+for o,b in npcs: rom[o:o+len(b)]=b
+print('native rooms',nst,'bytes',npos[0]-0x400000-big*4096)
 assert len(ES)<=80
 rom[0x774000:0x774000+len(pt)]=pt
 rom[0x77d000:0x77d400]=bytes(ES.index(e)*2 if e in ES else 0xff for e in EFAM)

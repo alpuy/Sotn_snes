@@ -182,7 +182,17 @@ convert:
   beq :++
 : jsr layers
 :
-  ; scroll
+  ; scroll. Not when the scanline IRQ that sets it has not come: then the one of the last picture is nearer
+  lda z:<SLEN
+  beq :+
+  lda f:REG41+$50
+  cmp #200
+  bcs :+
+  lda a:LATESC      ; once: a game that never takes it must not stand still
+  bne :+
+  inc a:LATESC
+  bra @noscr
+: stz a:LATESC
   A16
   lda z:<TREG
   sta z:T1
@@ -229,6 +239,7 @@ convert:
   ora #$02          ; bit 9: pages one above the other, bit 8: the lower one
   sta z:<OSCRY+1
 :
+@noscr:
   lda z:<MASK
   ldx a:PALNZ
   bne :+
@@ -1209,7 +1220,7 @@ alloc2:
   cpx #2050
   bcs :+
   ldx #2050
-: cpx #LEND
+: cpx a:NLIM
   bcc :+
   ldx #2050
 : lda REFS,x
@@ -1229,6 +1240,11 @@ alloc2:
 @nx2:
   dec z:T0
   bne @l
+  lda a:NSTATE      ; a native room has taken its slots: it gives them back
+  beq :+
+  jsr n_free
+  bra alloc2
+:
   lda #0
   rts
 @okx:
