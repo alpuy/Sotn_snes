@@ -270,7 +270,12 @@ frame:
   lda IR+NMIACK
   bne @busy
   lda IR+INNMI
-  beq @conv
+  bne @busy
+  jsr w_slen        ; a slow handler asks for its scanline IRQ after line 38: without it the
+  beq @conv         ; picture would have the scroll of the status bar
+  bcs @conv
+  lda #$13
+  jsr w_send
 @busy:
   ldx #100
   jsr w_past
@@ -1200,6 +1205,12 @@ nmi_out:            ; E mode, registers and interrupt frame of the interrupted p
   sta WTOG
   lda f:ZPSAVE+13
   sta TREG+1
+: lda f:WPEND+2
+  beq :+
+  lda f:WPEND+1
+  sta f:REG41+6
+  lda #1
+  sta f:WPEND
 : stz INNMI
   jml [EXITV]
   .i16
@@ -1319,7 +1330,12 @@ sa1_nmi:
   inc INTRAP
   jml [EXITV]
 @defer:
-  lda f:$002301
+  lda f:PEND
+  cmp #3
+  bne :+
+  lda #1
+  sta f:LINEP
+: lda f:$002301
   and #$0f
   sta f:PEND
 @back:
@@ -1338,6 +1354,20 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   lda PEND
   stz PEND
   sta VAL
+  lda SLEN
+  beq :+
+  lda f:LINEP       ; a line IRQ that could not enter yet goes before the picture is converted
+  beq :+
+  lda VAL
+  cmp #4
+  beq :+
+  cmp #1
+  beq :+
+  lda 2,s
+  and #$04
+  bne :+
+  jmp @sl
+: lda VAL
   cmp #2
   bne *+5
   jmp @conv
@@ -1372,11 +1402,19 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   jmp @no
 @take:
   stx INNMI
+  lda #0
+  sta f:LINEP
   lda WTOG          ; a slow program can be here between the two halves of $2006
   sta f:ZPSAVE+12
   lda TREG+1
   sta f:ZPSAVE+13
   stz WTOG
+  lda f:WPEND       ; the same between $4106 and $4116
+  beq :+
+  lda f:REG41+6
+  sta f:WPEND+1
+  lda #1
+: sta f:WPEND+2
   lda #0
   sta f:ZPSAVE+11
   lda STORYON       ; this handler shares its pointers with the program. On the NES it
@@ -1408,10 +1446,15 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   lda VAL
   sei               ; as the interrupt of the NES does: or the line IRQ enters again
   rtl
+@slw:               ; the program has interrupts off: the line IRQ waits, as in the NES
+  lda #1
+  sta f:LINEP
+  bra @no
 @sl:
   lda 2,s
   and #$04
-  bne @no
+  bne @slw
+  sta f:LINEP
   inc INTRAP
   stz NMIACK
   pla
@@ -1670,7 +1713,18 @@ bankset:
   rts
 
 ; ---- $6000 window
-winset:
+winset06:           ; first half of the number of the window bank
+  .a8
+  .i16
+  lda #1
+  sta f:WPEND
+  bra winset1
+winset:             ; ($4116: second half)
+  .a8
+  .i16
+  lda #0
+  sta f:WPEND
+winset1:
   .a8
   .i16
   lda f:REG41+6

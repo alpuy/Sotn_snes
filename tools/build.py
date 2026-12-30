@@ -326,7 +326,7 @@ print('slots used',len(want))
 c4|=set(json.load(open(trd+'/missed.json'))['c4'])   # banks that a run on the SNES asked for (tools/test/miss.py)
 for x in sorted(c4):
     if x*4096>=len(chr_):c4.discard(x)
-win=[w for w in win if w<1024]
+win+=[w for w in json.load(open(trd+'/missed.json')).get('win',()) if w not in win];win=[w for w in win if w<1024]
 # the room that is left holds the banks nearest to the ones that were seen (other animation frames, the next rooms)
 def near(seen,n): 
     seen=[x for x in seen if x>=0];return sorted((x for x in range(n) if x not in seen),key=lambda x:min(abs(x-y) for y in seen))
@@ -418,7 +418,7 @@ for k,i in sigs.items():
 open(gen+'/sigs.inc','w').write('\n'.join(L)+'\n')
 w={i:'w41_none' for i in range(256)}
 for i in [*range(0x20,0x30),*range(0x30,0x48),*range(0x70,0x76)]:w[i]='w41chg'
-w.update({0x10:'w4110',0x11:'w4111',0x12:'w4112',0x14:'w4114',0x18:'w4118',0x08:'w4108',0x1e:'w411e',0x0e:'w410e',0x06:'winset',0x16:'winset',0x51:'w4151',0x52:'w4152',0x80:'w4180',0x81:'w4181',0xfe:'w41fe'})
+w.update({0x10:'w4110',0x11:'w4111',0x12:'w4112',0x14:'w4114',0x18:'w4118',0x08:'w4108',0x1e:'w411e',0x0e:'w410e',0x06:'winset06',0x16:'winset',0x51:'w4151',0x52:'w4152',0x80:'w4180',0x81:'w4181',0xfe:'w41fe'})
 rv={0x60:0x66,0x62:0xff,0x80:0x5e,0x81:1,0x90:0xff,0x91:0xff,0xc2:0xcf,0xc3:0xd6,0xce:0xa3,0xfe:0xd4,0xfd:0x80,0x57:1,0x51:1}
 pal=json.load(open(trd+'/pal.json'))
 def c15(c):return ((c&255)*31+127)//255|((c>>8&255)*31+127)//255<<5|((c>>16&255)*31+127)//255<<10

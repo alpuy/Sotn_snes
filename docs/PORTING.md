@@ -1,13 +1,13 @@
 # Guía para repetir el port con una versión nueva del juego
 
-Notas de trabajo: qué se descubrió, qué depende de la versión y cómo rehacerlo. Versión de referencia: **v0.874 Enhanced**
-(mapper 666, 8 MB PRG + 8 MB CHR). El reparto general está en [DESIGN.md](DESIGN.md).
+Notas de trabajo: qué se descubrió, qué depende de la versión y cómo rehacerlo. Versión actual: **v0.948** (CRC
+`BFDE3134`; mapper 666, 8 MB PRG + 8 MB CHR); antes, v0.874. Las secciones sin otra indicación valen para las dos. El reparto general está en [DESIGN.md](DESIGN.md).
 
 ## 1. Preparación
 | Qué | Uso |
 |---|---|
 | ROM de NES | se pasa por `NES=`; nunca se sube al repositorio |
-| `tools/s2.js` | script principal del emulador web oficial (el que contiene el mapper 666). Es la **referencia** de vídeo y sonido. Bájalo de la misma versión que la ROM |
+| `tools/s2.js` | script principal del emulador web oficial (el que contiene el mapper 666). Es la **referencia** de vídeo y sonido. Bájalo de la misma versión que la ROM; otra ruta: `S2=/ruta/s2.js` |
 | cc65 (`ca65`, `ld65`) | `CC65=/ruta/bin/` |
 | Node, Python 3 + numpy + Pillow, gcc | herramientas |
 | snes9x (`af870e0`) y bsnes-libretro (`f9344df`) | se compilan como núcleos libretro. `tools/test/snes9x-brk-trace.patch` añade cuatro ayudas para el SA-1, abajo |
@@ -29,9 +29,11 @@ Con bsnes no uses `LOGF`: ese núcleo no expone la memoria y el programa se cier
 1. Actualiza ROM y `s2.js`. Si la portada avisa de otra versión, comprueba que ambos coinciden.
 2. **Repite las trazas** (`tools/trace.mjs`, sección 4). Las de `data/` son posiciones de la ROM: no sirven para otra versión.
 3. Revisa cada punto de la sección 3. `build.py` se detiene con un `assert` si cambian los bancos fijos.
-4. Construye y ejecuta `run.sh`. Mira `MISSC` (banco de programa ausente), `gfx misses` y `dropped vblanks`.
-5. Compara con la NES (sección 5) antes de publicar.
-6. Regraba la música si ha cambiado (sección 3).
+4. Extrae las capas de fondo de todas las salas: `python3 -I tools/laytab.py juego.nes data/tracelay.json`.
+5. Compara el mapper de `s2.js` con el anterior (`diff`): la v0.948 añadió una unidad entera (`$4200`, sección 6c). `build.py` no avisa de eso.
+6. Construye y ejecuta `run.sh`. Mira `MISSC` (banco de programa ausente), `gfx misses` y `dropped vblanks`.
+7. Compara con la NES (sección 5) antes de publicar.
+8. Regraba la música y extrae otra vez las voces (sección 3).
 
 ## 3. Lo que depende de la versión
 **Bancos fijos ($E000).** El juego son **dos programas**: prólogo y castillo.
@@ -50,7 +52,7 @@ copia de cada una (`EFAM`, `canon`). Eso redujo la ROM de 127 huecos a 54. Al ga
 efectos). Se sustituyen por un banco con `COP 'tick'`. El número de banco identifica la canción, y **su byte
 bajo es el número de pista MSU-1**: `$10A` → `sotn-10.pcm`. Todos los bancos de canción empiezan por `MSTREAM1`; hay 203, pero
 el juego solo pide unas 48. Se encuentran buscando las llamadas a la rutina que inicia una canción (`85 90 8d 79 02`; en v0.874
-`$F82E` en el prólogo y `$F93A` en el castillo) y mirando qué carga en A:
+`$F82E` en el prólogo y `$F93A` en el castillo; en v0.948 `$F7BD` y `$F8FD`) y mirando qué carga en A:
 
 | Origen | Canciones |
 |---|---|
@@ -67,7 +69,7 @@ repetido parece el bucle); `tools/pcm.py rec salida` crea las pistas. Usadas en 
 **Rutinas copiadas a RAM.** El juego copia a `$0700-$073F` sus rutinas de cambio de banco y cada programa tiene una versión
 distinta. `build.py` busca `sta $4118` seguido de `jsr $072x` o de `pla; sta $a5` y lo parchea en la ROM de origen.
 
-**I-RAM libre para el motor:** solo `$0746-$077F` y `$07A6-$07FF`. El control de Alucard usa `$0780-$07A5`. Compruébalo con
+**I-RAM libre para el motor:** cambia en cada versión (la v0.948 obligó a mover variables). La lista vigente está en `src/vars.inc`. Compruébala con
 el campo `ramfree` de las trazas antes de mover nada en `src/vars.inc`.
 
 **Direcciones usadas solo en las pruebas:** `$74` vida de Richter, `$05E1` vida del jefe.
@@ -80,7 +82,7 @@ convierte (en la prueba con código ocultado halló 3163 instrucciones reales y 
 ninguna traza abrió se añaden a mano (`xtra`). Ese código está convertido **pero sin probar**: lo que `guess()` descarte seguirá
 sin convertir y puede colgarse. Las trazas siguen siendo lo más fiable.
 
-`data/missed.json` guarda los bancos gráficos que pidió alguna partida y faltaban. `data/tracex*.json` son del explorador.
+`data/missed.json` guarda los bancos que pidió alguna partida en SNES y faltaban: gráficos (`c4`) y ventanas de `$6000` (`win`), que salen de `miss.py`. `data/tracex*.json` son del explorador.
 
 **Explorador automático:** `EXPLORE=900 SEED=1 OUT=dir node tools/trace.mjs juego.nes x1 2050 tools/test/pads/k.pad` juega la
 partida grabada hasta el fotograma 2050 y después explora 900 segundos: guarda un estado en cada casilla nueva (sala + posición),
@@ -170,6 +172,30 @@ banco fijo (muestras de batería que el port no usa).
 Los demás usan una firma `COP` de un byte. Hay más parejas que firmas: las menos usadas llevan firma larga (252-255) y tabla en
 `$F7:F000`. Para probar esos manejadores se fuerza a que el código normal los use (cambia el orden de `key=` en `build.py`). La rutina `$0700` del juego también salta a código propio (`fb63`, `fb127`).
 
+## 6c. Las tres capas de fondo de la v0.948 (`$4200-$423F`)
+El juego la detecta leyendo `$4C` en `$4200`. Está en `src/layers.s`.
+
+| Registro | Uso |
+|---|---|
+| `$4200` | bit 7 activa; bits 0-2, modo estricto de cada capa; bit 3, solo el color 1 (sin usar) |
+| `$4201/$4202` | primera línea y última + 1 de la franja |
+| `$4204` | desplazamiento fino horizontal |
+| `$4210+16·i` | capa i: bit 7 activa, bit 6 tabla por línea, ancho `16<<b0-2` y alto `16<<b3-5` en bloques; luego mapa, bloques y tiles (dirección / 256), desplazamiento X e Y |
+
+La capa 2 va delante y la 0 detrás. En cada celda de 8 píxeles manda la paleta de la capa delantera que tenga píxeles; una capa de detrás con otra
+paleta desaparece (estricta) o se pinta con la de delante (no estricta).
+
+**En la SNES:** modo 0. BG1 = fondo de la NES, BG2 = capa 2, BG3 = capa 1, BG4 = capa 0. La barra de estado también usa BG2, con su mapa en `$7C00`;
+cuatro canales HDMA cambian de una a otra en cada franja. Los tiles de las tres capas y de la barra comparten los huecos 1025-1919.
+Cada capa guarda un mapa circular de 64x32 y solo se envían las columnas y filas nuevas, **cada una con un DMA**. Palabra por palabra (primera versión) el mapa
+iba unas 150 celdas por detrás y salían arbustos desplazados.
+
+La regla de la paleta se aplica solo entre la capa 0 y la 1, y por celdas enteras de 8x8: en los bordes entre capas algunos píxeles tienen otro color.
+**Sin hacer:** tabla por línea (`$4210` bit 6: la usa una tabla del banco `$F4`, `$9D51`), modo del color 1 y la regla entre la capa 2 y las demás.
+
+`tools/test/laychk.py juego.nes estado…` compara los mapas de la VRAM con la ROM. Unas celdas mal en la última columna solo están en camino.
+`LAYERS=0` en `play.mjs` desactiva la unidad en la NES.
+
 ## 7. Mapa de la ROM (8 MB)
 - `$2220-$2223 = 4,5,6,7`: los bancos 00-3F/80-BF siguen siendo los MB 1-4 (programa); C0-FF son los MB 5-8.
 - Desde `$C0:0000`: bancos gráficos de 4 KB hacia arriba y ventanas de 8 KB hacia abajo.
@@ -208,6 +234,8 @@ Los demás usan una firma `COP` de un byte. Hay más parejas que firmas: las men
 | Cuelgue en la pelea con Drácula, distinto cada vez | la primera versión de esa entrada estaba en `$E100`, donde `build.py` pone rutinas propias. Si un mensaje llegaba al SA-1 justo ahí, `sa1_nmi` lo tomaba por la entrada y el programa saltaba a basura |
 | La imagen se para al empezar cada voz (solo en el FXPAK) | cada búsqueda en el `.msu` lee 16 KB de la tarjeta y el código la esperaba dos veces por voz. Ahora la tabla se lee una vez al arrancar (`W_VTAB`) y la espera no para nada (`W_VON = 2`). Una pista tampoco se pide mientras se abre la anterior |
 | Mensajes perdidos al arrancar | el SA-1 borraba con `$220B` un mensaje enviado antes de tiempo y todo se paraba. `NMIACK` vale 1 hasta que `sa1_reset` termina |
+| Pantalla azul tras un relámpago (v0.948) | la NMI entraba entre dos escrituras de `$2006` y el alternador quedaba al revés. Se guarda y se devuelve (`WTOG`, `TREG+1`) |
+| Texto de la barra ausente al arrancar | `LGEN` = 0 hacía pasar por ocupados todos los huecos de tiles; empieza en 1 |
 
 ## 8b. Simular el núcleo del FXPAK
 `tools/fxpak/build.sh FUENTES_SD2SNES SALIDA` compila el Verilog real de su SA-1 con una CPU principal simulada. Uso: `SALIDA/tb sotn.sfc 24 gen/labels.txt`

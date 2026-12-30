@@ -1,7 +1,7 @@
 # SotN NES → SNES (SA-1 + MSU-1)
 
 Convierte tu propia ROM de *Castlevania: Symphony of the Night* para NES (port de Elrinth, mapper 666,
-**v0.874 Enhanced**) en una ROM de SNES. El código 6502 original del juego se ejecuta tal cual en el SA-1;
+**v0.948**) en una ROM de SNES. El código 6502 original del juego se ejecuta tal cual en el SA-1;
 solo se sustituyen los accesos al hardware de la NES. Aquí no hay datos del juego.
 
 Alcance: probado desde el aviso inicial hasta las primeras salas del castillo. El resto está convertido por análisis del código,
@@ -13,7 +13,7 @@ Requisitos: Python 3, cc65 (`ca65`, `ld65`), gcc; para la música, Node, numpy y
 
     CC65=/ruta/cc65/bin/ python3 tools/build.py juego.nes data out
     gcc -O2 -o voices tools/voices.c && ./voices juego.nes out/sotn.msu 0x300010
-    tools/songs.sh juego.nes "$PWD/rec"                          # 48 canciones; tarda
+    tools/songs.sh juego.nes "$PWD/rec"                          # 49 canciones; tarda
     python3 tools/pcm.py rec out
     python3 tools/bps.py juego.nes out/sotn.sfc out/sotn.bps      # opcional
 
