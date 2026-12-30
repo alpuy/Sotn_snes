@@ -185,12 +185,13 @@ convert:
   ; scroll
   A16
   lda z:<TREG
+  sta z:T1
   and #$1f
   asl
   asl
   asl
   sta z:T0
-  lda z:<TREG
+  lda z:T1
   and #$0400
   lsr
   lsr
@@ -203,12 +204,12 @@ convert:
   A16
   lda z:T0
   sta z:<OSCRX
-  lda z:<TREG
+  lda z:T1
   and #$03e0
   lsr
   lsr
   sta z:T0
-  lda z:<TREG
+  lda z:T1
   and #$7000
   xba
   lsr
@@ -220,7 +221,7 @@ convert:
   A8
   jsr vertq
   bcc :+
-  lda z:<TREG+1
+  lda z:T1+1
   and #$08
   lsr
   lsr

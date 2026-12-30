@@ -1336,7 +1336,7 @@ l_hrow:             ; row LN, X = 2 * (LN & 31). Carry clear: not finished
 : jsr l_emit
   bra @n
 
-.segment "CODE"
+.segment "CODE2"
 ; KEY -> A = slot*2, queues the upload. The slots are given out in a circle. When LROUND are in use a new round starts: every layer is
 ; drawn again, which marks the tiles in use. Until that ends the ones of the round before stay: they are on the screen.
 LROUND  = 480

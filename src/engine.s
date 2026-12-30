@@ -189,7 +189,7 @@ reset:
 @nomsu:
   ; copy WRAM code
   ldx #0
-: lda f:__WCODE_LOAD__,x
+: lda f:WIMG,x
   sta f:$7e0000+__WCODE_RUN__,x
   inx
   cpx #__WCODE_SIZE__
@@ -202,7 +202,9 @@ reset:
   stx $2207
   jml f:$7e0000+w_main
 
+.segment "CODE2"
 .include "spcboot.inc"
+.segment "CODE"
 
 ; ---- runs from WRAM so the SA-1 has the ROM for itself
 .macro mark n
@@ -1248,7 +1250,8 @@ cop_h:
   lda a:$0000,x     ; signature, following byte
   sta SIG
 .ifdef DEBUG
-  lda f:$41b22e+$38
+  lda f:$41b266
+  and #$ff
   tax
   sta f:$41b002,x
   lda 3,s
@@ -1261,7 +1264,7 @@ cop_h:
   clc
   adc #8
   and #$ff
-  sta f:$41b22e+$38
+  sta f:$41b266
   lda SIG
 .endif
   and #$00ff

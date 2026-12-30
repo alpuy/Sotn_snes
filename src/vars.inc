@@ -72,7 +72,7 @@ LINEP   = $41bccc        ; a line IRQ waits for the program to allow it
 WPEND   = $41bcc8        ; 1: $4106 is written, $4116 not yet; then its value and flag while an NMI runs
 INNMI   = $07ff          ; S at the entry of the running NMI handler, 0 = none
 PALNZ   = $9b5c          ; word: 0 = every colour is black
-WTAG    = $41b230          ; 4 words
+WTAG    = $41bcd8          ; 4 words
 ROWF    = $419c00        ; one flag per 32 bytes of $41:0000-6FFF: written since the last picture
 PFULL   = $9b50          ; 3 words: the page must be compared whole
 PTB     = $419b58        ; offset of the current fixed bank in PAIRTAB
@@ -197,10 +197,11 @@ SPCPVOL = $f72000
 SPCNRT  = $f72010
 SPCNVOL = $f72020
 SPCLENT = $f72120
-.import __WCODE_LOAD__,__WCODE_RUN__,__WCODE_SIZE__
+.import __WCODE_RUN__,__WCODE_SIZE__
 ; tables in the last megabyte
 CPOS    = $f73000        ; NES 4K graphics bank -> SNES bank, high byte of the address (0 = not in the ROM)
 PAIRTAB = $f74000        ; 512 bytes per E bank
+WIMG    = $f7c000        ; code of the S-CPU, copied to WRAM at the start
 ETAB    = $f7d000        ; NES fixed bank -> row of PAIRTAB * 2, $FF = unknown
 WINMAP  = $f7e000        ; NES 8K bank -> ROM position | $8000 (8K units from $C00000)
 WNEXT   = $41b1f0
