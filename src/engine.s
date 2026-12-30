@@ -676,6 +676,7 @@ w_upload:
   sta $4302
   lda #64
   sta W_T
+  jsr w_rowp
 @rm:
   lda f:MQ,x
   clc
@@ -691,7 +692,18 @@ w_upload:
   tax
   lda f:MQ,x
   cmp W_T+2
+  beq @rn
+  sec               ; one row between them that has not changed: it goes too, a DMA more costs as much
+  sbc #32
+  cmp W_T+2
   bne @rb
+  lda W_T
+  cmp #512-64
+  bcs @rb
+  adc #64
+  sta W_T
+@rn:
+  jsr w_rowp
   lda W_T
   clc
   adc #64
@@ -712,6 +724,24 @@ w_upload:
   A16
   ldy #3            ; and then look at the beam
   jmp @mnext
+  .a8
+w_rowp:             ; entry X of MQ goes now. Before the DMA: a change from now on queues the row again
+  .a16
+  phx
+  lda f:MQ,x
+  lsr
+  lsr
+  lsr
+  lsr
+  lsr
+  and #$ff
+  tax
+  A8
+  lda #0
+  sta f:ROWP,x
+  A16
+  plx
+  rts
   .a8
 w_regs:             ; scroll and HDMA tables. Before the tiles: a late table is a picture with a wrong scroll
   .a8
@@ -1230,6 +1260,11 @@ regs_init:
   lda #1
   sta f:REG41+$27
   sta f:REG41+$29
+  lda #0
+  ldx #$ff          ; (16-bit X)
+: sta f:ROWP,x
+  dex
+  bpl :-
   rts
 
 ; ---- COP: E mode, PBR 0, D 0, DBR = game bank, stack: PCH PCL P

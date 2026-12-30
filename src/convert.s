@@ -340,6 +340,9 @@ key_setup:
   tax
   A8
   jsr getidx
+  xba               ; the high byte of A is anything: IUSE,x wrote FRAMEC up to 64K away
+  lda #0
+  xba
   tax
   lda a:FRAMEC
   sta IUSE,x        ; in use for the whole picture
@@ -1095,6 +1098,20 @@ rowflush:
   clc
   adc z:MAPV
   sta f:MQ,x
+  phx               ; its words are read when it is sent: once in the queue is enough
+  lsr
+  lsr
+  lsr
+  lsr
+  lsr
+  and #$ff
+  tax
+  A8
+  lda a:.loword(ROWP),x
+  bne @dup
+  inc a:.loword(ROWP),x
+  A16
+  plx
   lda z:ROWI
   asl
   adc z:SLTB
@@ -1107,6 +1124,10 @@ rowflush:
 @w:
   stx z:<MQW
 @r:
+  rts
+@dup:
+  A16
+  plx
   rts
 @put:
   tya

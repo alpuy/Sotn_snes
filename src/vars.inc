@@ -150,6 +150,7 @@ SOWN    = $b800
 STAMP   = $ba00
 REFS    = $a000
 MQ      = $41f000
+ROWP    = $41bd00        ; 256 bytes, by bits 5-12 of the VRAM address: this row waits in MQ already
 MQMASK  = $0fff
 ; bank $40 after the save (0-3FFF) and four window blocks (4000-BFFF)
 TMAPT   = $40c000
