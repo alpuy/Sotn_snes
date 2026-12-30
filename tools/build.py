@@ -345,10 +345,14 @@ for q,f,o,u in lay:
         for k in range(4): raw.add((u<<8)+((cb(a+2*k)|cb(a+2*k+1)<<8)&4095)*16>>12)
 raw={x for x in raw if x<len(chr_)//4096};both=raw&c4
 print('layer maps',len(lay),'graphic banks',len(raw),'also seen as normal graphics',sorted(both))
+# Their format is another one, and a bank can be used both ways: for the layers it gets another number, one the game leaves alone (LMAP)
+free=(y for y in range(2047,0,-1) if y not in c4 and y not in raw);alias={x:next(free) for x in sorted(raw) if x<2048};plain={y:x for x,y in alias.items()}
+raw=set(plain);rom[0x77b000:0x77c000]=b''.join(struct.pack('<H',alias.get(x,x)) for x in range(2048))
+def gfx(x): x=plain.get(x,x);return chr_[x*4096:x*4096+4096]
 c4|=raw;seen4=len(c4);chr_+=b'\0'*4096;zero=len(chr_)//4096-1;c4.add(zero)   # a blank one for what is missing
 order=sorted(c4)+near(c4,zero);fslot=[k for k in slots[len(want):] if k>=0x80];big=min(0x330,2*(0x1ae-len(win)));room=big+8*len(fslot);idx={};c4=[];full={}
 for x in order:
-    s=chr_[x*4096:x*4096+4096],x in raw
+    s=gfx(x),x in raw
     if s not in idx:
         if len(c4)>=room:
             assert len(full)>=seen4,'the graphics that were seen do not fit';continue
@@ -360,7 +364,7 @@ def c4at(i):   # (ROM offset, word for the table) of stored bank i: megabytes 5-
 for x,i in full.items():
     if x<2048: rom[0x773000+x*2:0x773002+x*2]=struct.pack('<H',c4at(i)[1])
 for i,x in enumerate(c4):
-    s=chr_[x*4096:x*4096+4096];t=bytearray(s)          # (the layers have the format of the SNES)
+    s=gfx(x);t=bytearray(s)          # (the layers have the format of the SNES)
     for k in range(256) if x not in raw else ():
         for y in range(8):
             t[k*16+2*y]=s[k*16+y];t[k*16+2*y+1]=s[k*16+8+y]

@@ -787,6 +787,9 @@ l_ptr:              ; A = 4K bank -> A = high byte of the address, bank in the R
   bcs :+
   asl
   tax
+  lda f:LMAP,x
+  asl
+  tax
   lda f:CPOS,x
   bne :++
 : lda #ZPTR         ; not in this ROM: 4K of zeros
@@ -840,6 +843,12 @@ l_cell:             ; LS, LN, LH -> A = map word
   cmp z:TB
   beq :+
   sta z:TB
+  cmp #CMAPN
+  bcs @far
+  asl
+  tax
+  lda f:LMAP,x
+@far:
   tax
   A8
   jsr getidx2

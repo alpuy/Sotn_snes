@@ -200,6 +200,7 @@ SPCLENT = $f72120
 .import __WCODE_RUN__,__WCODE_SIZE__
 ; tables in the last megabyte
 CPOS    = $f73000        ; NES 4K graphics bank -> SNES bank, high byte of the address (0 = not in the ROM)
+LMAP    = $f7b000        ; bank of the layers -> its number in CPOS (they have another format)
 PAIRTAB = $f74000        ; 512 bytes per E bank
 WIMG    = $f7c000        ; code of the S-CPU, copied to WRAM at the start
 ETAB    = $f7d000        ; NES fixed bank -> row of PAIRTAB * 2, $FF = unknown
