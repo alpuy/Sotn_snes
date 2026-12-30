@@ -101,7 +101,7 @@ for q in todo:
 # ---- routines no run has reached: they start after the end of another one. Data must not be taken for code, so
 # the whole routine has to decode, no path may enter the middle of a known instruction, every hardware address has to be
 # a real one, and it has to use the known program (calls into it) or the hardware.
-def hw(a): return a in range(0x2000,0x2008) or 0x4000<=a<=0x4017 or 0x4100<=a<=0x41ff or 0x4c00<=a<0x6000 or 0x4800<=a<0x4900
+def hw(a): return a in range(0x2000,0x2008) or 0x4000<=a<=0x4017 or 0x4100<=a<=0x41ff or 0x4c00<=a<0x6000 or 0x4800<=a<0x4900 or 0x4200<=a<0x4240
 inner={p+k for p in code for k in range(1,LEN[mode(org[p])])}
 def guess(q,least):
     tmp=set();st=[q];ev=0
@@ -332,9 +332,20 @@ def near(seen,n):
     seen=[x for x in seen if x>=0];return sorted((x for x in range(n) if x not in seen),key=lambda x:min(abs(x-y) for y in seen))
 seen4=len(c4);seenw=len(win);wide=[w for w in near(win,1024) if min(abs(w-y) for y in win if y>=0)<=6 and len(set(b8(w)))>1]
 win+=wide[:max(0,min(100,0x1ae-(len(c4)+1)//2)-len(win))]
-order=sorted(c4)+near(c4,len(chr_)//4096);fslot=[k for k in slots[len(want):] if k>=0x80];big=min(0x330,2*(0x1ae-len(win)));room=big+8*len(fslot);idx={};c4=[];full={}
+# the banks of the three layers ($4210..: map, blocks, tiles), for the whole of each map that a run has shown
+lay={tuple(l) for t in T for l in t.get('lay',())};raw=set()
+def cb(a): return chr_[a%len(chr_)]
+for q,f,o,u in lay:
+    c=16<<(q&7);l=16<<(q>>3&7);ids=set(chr_[f<<8:(f<<8)+c*l]);raw|=set(range(f>>4,((f<<8)+c*l-1>>12)+1))
+    for i in ids:
+        a=(o<<8)+i*8;raw|={a>>12,a+7>>12}
+        for k in range(4): raw.add((u<<8)+((cb(a+2*k)|cb(a+2*k+1)<<8)&4095)*16>>12)
+raw={x for x in raw if x<len(chr_)//4096};both=raw&c4
+print('layer maps',len(lay),'graphic banks',len(raw),'also seen as normal graphics',sorted(both))
+c4|=raw;seen4=len(c4);chr_+=b'\0'*4096;zero=len(chr_)//4096-1;c4.add(zero)   # a blank one for what is missing
+order=sorted(c4)+near(c4,zero);fslot=[k for k in slots[len(want):] if k>=0x80];big=min(0x330,2*(0x1ae-len(win)));room=big+8*len(fslot);idx={};c4=[];full={}
 for x in order:
-    s=chr_[x*4096:x*4096+4096]
+    s=chr_[x*4096:x*4096+4096],x in raw
     if s not in idx:
         if len(c4)>=room:
             assert len(full)>=seen4,'the graphics that were seen do not fit';continue
@@ -343,10 +354,11 @@ for x in order:
 def c4at(i):   # (ROM offset, word for the table) of stored bank i: megabytes 5-8, then the 32K banks without a program
     if i<big:return 0x400000+i*4096,0xc000+(i>>4<<8)|(i&15)<<4
     k,j=fslot[i-big>>3],i-big&7;return 0x200000+(k-0x80)*0x8000+j*4096,k<<8|0x80|j<<4
-for x,i in full.items(): rom[0x773000+x*2:0x773002+x*2]=struct.pack('<H',c4at(i)[1])
+for x,i in full.items():
+    if x<2048: rom[0x773000+x*2:0x773002+x*2]=struct.pack('<H',c4at(i)[1])
 for i,x in enumerate(c4):
-    s=chr_[x*4096:x*4096+4096];t=bytearray(4096)
-    for k in range(256):
+    s=chr_[x*4096:x*4096+4096];t=bytearray(s)          # (the layers have the format of the SNES)
+    for k in range(256) if x not in raw else ():
         for y in range(8):
             t[k*16+2*y]=s[k*16+y];t[k*16+2*y+1]=s[k*16+8+y]
     o=c4at(i)[0];rom[o:o+4096]=t
@@ -411,7 +423,7 @@ rv={0x60:0x66,0x62:0xff,0x80:0x5e,0x81:1,0x90:0xff,0x91:0xff,0xc2:0xcf,0xc3:0xd6
 pal=json.load(open(trd+'/pal.json'))
 def c15(c):return ((c&255)*31+127)//255|((c>>8&255)*31+127)//255<<5|((c>>16&255)*31+127)//255<<10
 def by(n,b):return n+':\n'+'\n'.join('  .byte '+','.join(map(str,b[i:i+32])) for i in range(0,len(b),32))+'\n'
-open(gen+'/tables.inc','w').write(SND+f'ECOUNT={len(ES)}\nCMAPN=2304\nelist: .word {",".join(map(str,ES))}\nw41tab: .addr '+'\n .addr '.join(w[i] for i in range(256))+'\n'+by('r41val',[rv.get(i,0) for i in range(256)])+'nespal: .word '+','.join(str(c15(c)) for c in pal)+'\n')
+open(gen+'/tables.inc','w').write(SND+f'ECOUNT={len(ES)}\nCMAPN=2048\nZPTR={c4at(full[zero])[1]}\nelist: .word {",".join(map(str,ES))}\nw41tab: .addr '+'\n .addr '.join(w[i] for i in range(256))+'\n'+by('r41val',[rv.get(i,0) for i in range(256)])+'nespal: .word '+','.join(str(c15(c)) for c in pal)+'\n')
 cfg=open(src+'/rom.cfg').read().replace('@ENTRY',hex(0xe000+ENTRY).replace('0x','$')).replace('@SIZE1',hex(0x6000+ENTRY).replace('0x','$')).replace('@SIZE2',hex(0x1fb0-ENTRY).replace('0x','$'))
 open(gen+'/rom.cfg','w').write(cfg)
 subprocess.check_call([CA+'ca65','-g','-D','ENTRYPC=%d'%(0xe000+ENTRY),*os.environ.get('ASFLAGS','').split(),'-I',gen,'-I',src,'-o',gen+'/engine.o','-l',gen+'/engine.lst',src+'/engine.s'])

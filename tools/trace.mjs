@@ -22,7 +22,9 @@ let jump=0,fr=0,maxPages=0,n=0,i0=1;const map=[I.BUTTON_A,I.BUTTON_B,I.BUTTON_SE
 if(E_.LOAD){const r=load(F,E_.LOAD);n=r.extra.n;i0=r.extra.i+1}
 const sw=cpu.write,cw2=sw;cpu.write=function(a,v){if(a===0x4016&&(v&1)){let x=pad[n*2+1]||0,c=pad[n*2]||0,M=this.mem;n++;if((c&4)&&m.load(0xfffa)===V63[0]&&m.load(0xfffb)===V63[1])x&=~0x10;if(c&8)jump=1;map.forEach((q,k)=>(x>>(7-k)&1)?F.buttonDown(1,q):F.buttonUp(1,q));
  if((c&1)&&M[0x74])M[0x74]=50;if((c&2)&&M[0x5e1]>1&&M[0x5e1]<25)M[0x5e1]=1}return sw.call(this,a,v)};
-const seen=()=>{
+const lay=new Map(),L_=()=>{const g=m.layers&&m.layers.r;if(!g||!(g[0]&0x80))return;    // layers of $4200: flags, map, blocks, tiles
+ for(const b of [16,32,48])if(g[b]&0x80){const x=[g[b]&63,g[b+1]|g[b+2]<<8,g[b+3]|g[b+4]<<8,g[b+5]|g[b+6]<<8];lay.set(x.join(),x);if(g[b]&0x40)lay.tab=1}};
+const seen=()=>{L_();
  const w=(m.roomCs&0x80)?-1:((m.roomCs&15)<<8)|m.roomBank;win.add(w);
  for(let s=0;s<8;s++)c4.add(((m.chrHi[s]<<8)|m.chrLo[s])>>2);
  const u=new Set();for(let s=0;s<2;s++){const c=m.ntCtrl[s];if((c&3)!==3)continue;const e=((c>>2)&3)<<10,fp=(c&0xc0)===0x80;for(let k=0;k<960;k++)u.add((m.fpga[e+k]&63)<<8|(fp?m.fpga[((m.ntBank[s]&3)<<10)+k]:ppu.vramMem[0x2000+s*0x400+k]))}maxPages=Math.max(maxPages,u.size)};
@@ -48,7 +50,7 @@ if(E_.EXPLORE){          // EXPLORE=seconds: go back to the least visited places
  F.frame();if(every&&i%every===0)png(o.frame,`${OUT}${S}_${String(i).padStart(5,"0")}.png`);
  seen()}
 const sg=[];for(const [f,b] of songs)if(!sg.length||sg.at(-1)[1]!==b)sg.push([f,b]);
-fs.writeFileSync(OUT+`trace${S}.json`,JSON.stringify({code:[...code.keys()].filter(i=>code[i]),pairs:[...pairs],use:Object.fromEntries(pu),win:[...win],ind:[...ind],c4:[...c4],fp:[...fps].map(([a,[n,h]])=>[a,n,h]),ram:[...ram],songs:sg,ramfree:[...ramu.keys()].filter(i=>!ramu[i])}));
-console.log(S,'code',code.reduce((a,b)=>a+b,0),'pairs',pairs.size,'win',[...win],'ind',ind.size,'c4',c4.size,'songs',JSON.stringify(sg),'unique 2 pages',maxPages);
+fs.writeFileSync(OUT+`trace${S}.json`,JSON.stringify({code:[...code.keys()].filter(i=>code[i]),pairs:[...pairs],use:Object.fromEntries(pu),win:[...win],lay:[...lay.values()],ind:[...ind],c4:[...c4],fp:[...fps].map(([a,[n,h]])=>[a,n,h]),ram:[...ram],songs:sg,ramfree:[...ramu.keys()].filter(i=>!ramu[i])}));
+console.log(S,'code',code.reduce((a,b)=>a+b,0),'pairs',pairs.size,'win',[...win],'ind',ind.size,'c4',c4.size,'layers',lay.size,'per line',lay.tab||0,'songs',JSON.stringify(sg),'unique 2 pages',maxPages);
 fs.writeFileSync(OUT+'pal.json',JSON.stringify([...ppu.palTable.curTable]));
 if(E_.SAVE)save(F,{n,song:-1,i:N},E_.SAVE);

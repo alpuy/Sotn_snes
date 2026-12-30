@@ -107,11 +107,16 @@ reset:
   sta $2105         ; mode 0
   lda #$21
   sta $2107         ; BG1 map $2000, 64x32
-  lda #$28
-  sta $2108         ; BG2 map $2800
-  lda #$60          ; BG1 tiles at $0000, BG2 (split layer) at $6000
+  lda #$7c
+  sta $2108         ; BG2 map $7C00 (split layer) or $2800 (layer 2)
+  lda #$31
+  sta $2109         ; BG3 map $3000: layer 1
+  lda #$39
+  sta $210a         ; BG4 map $3800: layer 0
+  lda #$60          ; BG1 tiles at $0000, the others at $6000
   sta $210b
-  stz $210c
+  lda #$66
+  sta $210c
   lda #$e0
   sta $2132
   lda #$30
@@ -486,9 +491,15 @@ w_upload:
   stz $2121
   jsr palblk
   lda #32
+@bgp:               ; the palettes of the background, again for BG2, BG3 and BG4
+  pha
   sta $2121
   ldx #PALBUF
   jsr palblk
+  pla
+  clc
+  adc #32
+  bpl @bgp
   ldy #0
 : tya
   asl
@@ -562,13 +573,15 @@ w_upload:
   tax
   bra @tl
 : sta z:$05
-  lda f:TQ,x
-  sta $2116
   txa
   clc
   adc #.loword(TQ)+4
   sta z:$02
+  lda f:TQ,x
+  sta $2116
+  bmi @tcol
   sty $420b
+@tn:
   lda z:$02         ; the DMA leaves the address of the next run
   sec
   sbc #.loword(TQ)
@@ -582,6 +595,16 @@ w_upload:
   pld
   stx IR+TQR
   bra @regs         ; out of time: map entries must wait for their tiles
+@tcol:              ; a column of a map
+  .a16
+  A8
+  lda #$81
+  sta $2115
+  sty $420b
+  lda #$80
+  sta $2115
+  A16
+  bra @tn
 @tdone:
   A8
   pld
@@ -620,7 +643,7 @@ w_upload:
 @regs:
   lda W_FREE
   bne @done
-  lda #$c0
+  lda W_HD
   sta $420c
   lda W_DARK        ; keep black until everything reached VRAM after a blank
   beq @lit
@@ -689,11 +712,6 @@ w_regs:             ; scroll and HDMA tables. Before the tiles: a late table is 
   sta $210d
   lda IR+OSCRX+1
   sta $210d
-  stz $210f
-  stz $210f
-  lda #7
-  sta $2110
-  stz $2110
   lda IR+OSCRY+1    ; two pages side by side, or one above the other
   and #2
   lsr
@@ -737,6 +755,19 @@ w_regs:             ; scroll and HDMA tables. Before the tiles: a late table is 
   lda #1
   jsr vrow
   stz W_HV,x
+  lda #$c0
+  sta W_HD
+  lda f:LOON
+  beq :+
+  jmp w_layers
+:                   ; no layers: BG2 is the split layer in all the picture
+  lda #$7c
+  sta $2108
+  stz $210f
+  stz $210f
+  lda #7
+  sta $2110
+  stz $2110
   ; TM table
   ldx #0
   lda IR+OSPLIT
@@ -802,7 +833,7 @@ w_regs:             ; scroll and HDMA tables. Before the tiles: a late table is 
   lda #1
   jsr tmrow
   stz W_TM,x
-@hd:
+w_hd:
   ldx #$0e02
   stx $4360
   ldx #W_HV
@@ -815,6 +846,173 @@ w_regs:             ; scroll and HDMA tables. Before the tiles: a late table is 
   stx $4372
   lda #$7e
   sta $4374
+  rts
+; a picture with the three layers. Bands of lines: split layer, layers, plain background
+w_layers:
+  .a8
+  lda f:LOH+2       ; BG3 = layer 1, BG4 = layer 0
+  sta $2111
+  lda f:LOH+3
+  sta $2111
+  lda f:LOV+2
+  sta $2112
+  lda f:LOV+3
+  sta $2112
+  lda f:LOH
+  sta $2113
+  lda f:LOH+1
+  sta $2113
+  lda f:LOV
+  sta $2114
+  lda f:LOV+1
+  sta $2114
+  lda #$f0
+  sta W_HD
+  ldx #0
+  ldy #0            ; Y = index in W_BS, X = index in W_SC and W_TM
+  lda #8
+  sta W_Y           ; line of the NES
+@seg:
+  lda #232          ; where this band ends: the nearest border below
+  sta W_T
+  lda IR+OSPL0
+  jsr @near
+  lda IR+OSPLIT
+  jsr @near
+  lda f:LOY0
+  jsr @near
+  lda f:LOY1
+  jsr @near
+  ; what it shows
+  lda IR+OSPL0
+  cmp IR+OSPLIT
+  beq @nsp
+  bcs @wrap
+  lda W_Y           ; from OSPL0 to OSPLIT
+  cmp IR+OSPL0
+  bcc @nsp
+  cmp IR+OSPLIT
+  bcs @nsp
+@sp:
+  jsr spval
+  jsr @rows
+  lda #$7c
+  jsr @sc
+  bra @next
+@wrap:
+  lda W_Y
+  cmp IR+OSPL0
+  bcs @sp
+  cmp IR+OSPLIT
+  bcc @sp
+@nsp:
+  lda W_Y
+  cmp f:LOY0
+  bcc @pl
+  cmp f:LOY1
+  bcs @pl
+  lda IR+OMASK      ; the layers
+  pha
+  and #$08
+  beq :+
+  lda f:LOON
+: sta W_T+1
+  pla
+  and #$10
+  ora W_T+1
+  jsr @rows
+  lda #$29
+  jsr @sc
+  bra @next
+@pl:
+  jsr tmval
+  jsr @rows
+  lda #$7c
+  jsr @sc
+@next:
+  lda W_T
+  sta W_Y
+  cmp #232
+  beq *+5
+  jmp @seg
+  lda #0
+  sta W_TM,x
+  sta W_SC,x
+  sta W_BS,y
+  ldx #$0800        ; map of BG2
+  stx $4350
+  ldx #W_SC
+  stx $4352
+  lda #$7e
+  sta $4354
+  ldx #$0f03        ; its scroll
+  stx $4340
+  ldx #W_BS
+  stx $4342
+  sta $4344
+  jmp w_hd
+@near:              ; W_T = min(W_T, A), if A is below W_Y
+  cmp W_Y
+  beq :+
+  bcc :+
+  cmp W_T
+  bcs :+
+  sta W_T
+: rts
+@rows:              ; A = layers. One row in each table, two when it has more than 127 lines
+  sta W_T+1
+  lda W_T
+  sec
+  sbc W_Y
+  sta W_T+3         ; lines
+  rts
+@sc:                ; A = map of BG2
+  sta W_T+2
+@one:
+  lda W_T+3
+  cmp #128
+  bcc :+
+  lda #127
+: sta W_TM,x
+  sta W_SC,x
+  sta W_BS,y
+  pha
+  inx
+  iny
+  lda W_T+1
+  sta W_TM,x
+  lda W_T+2
+  sta W_SC,x
+  inx
+  cmp #$29
+  beq @l2
+  lda #0
+  sta W_BS,y
+  sta W_BS+1,y
+  sta W_BS+3,y
+  lda #7
+  sta W_BS+2,y
+  bra :+
+@l2:
+  lda f:LOH+4
+  sta W_BS,y
+  lda f:LOH+5
+  sta W_BS+1,y
+  lda f:LOV+4
+  sta W_BS+2,y
+  lda f:LOV+5
+  sta W_BS+3,y
+: iny
+  iny
+  iny
+  iny
+  pla
+  sta W_T+4
+  lda W_T+3
+  sec
+  sbc W_T+4
+  sta W_T+3
+  bne @one
   rts
 spval:              ; the split layer and OBJ
   lda IR+OMASK
@@ -997,12 +1195,19 @@ nmi_out:            ; E mode, registers and interrupt frame of the interrupted p
   plx
   lda #0
   sta f:ZPSAVE+11
+: lda f:ZPSAVE+12
+  beq :+
+  sta WTOG
+  lda f:ZPSAVE+13
+  sta TREG+1
 : stz INNMI
   jml [EXITV]
   .i16
 
 regs_init:
   jsr pfull
+  lda #1            ; (tile cache of the layers: 0 would be the mark of every slot)
+  sta f:LGEN+$410000
   ldx #7
 : txa
   sta f:REG41+$40,x
@@ -1140,7 +1345,8 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   cmp #4
   bne :+
   jmp @conv
-: bcc @sl
+: bcs *+5
+  jmp @sl
   cmp #6
   bne *+5
   jmp @conv
@@ -1163,9 +1369,14 @@ nmi_late:           ; E mode, stack = A and the game's interrupt frame
   inc a
   sta f:$41b200
 .endif
-  bra @no
+  jmp @no
 @take:
   stx INNMI
+  lda WTOG          ; a slow program can be here between the two halves of $2006
+  sta f:ZPSAVE+12
+  lda TREG+1
+  sta f:ZPSAVE+13
+  stz WTOG
   lda #0
   sta f:ZPSAVE+11
   lda STORYON       ; this handler shares its pointers with the program. On the NES it
@@ -1596,7 +1807,7 @@ iow:
   cmp #$41
   bne *+5
   jmp iow41
-  bcs @r
+  bcs @l
   cmp #$40
   beq iow40
   cmp #$20
@@ -1607,6 +1818,16 @@ iow:
   lda VAL
   sta a:$0000,x
 @r: rts
+@l: cmp #$42          ; the unit of the three layers
+  bne @r
+  A16
+  lda EA
+  and #$3f
+  tax
+  A8
+  lda VAL
+  sta f:REG42,x
+  rts
 @fp:
   cmp #$60
   bcs @ram
@@ -2131,6 +2352,8 @@ ior:
   bcs @fh
   cmp #$41
   beq @r41
+  cmp #$42
+  beq @r42
   cmp #$40
   beq @r40
   cmp #$20
@@ -2155,6 +2378,8 @@ ior:
   stz VBL
   rts
 @z: lda #0
+  rts
+@r42: lda #$4c        ; signature: the cartridge has the three layers
   rts
 @r40:
   lda EA
@@ -2225,6 +2450,7 @@ ior:
 .segment "CODE2"
 .include "convert.s"
 .segment "CODE"
+.include "layers.s"
 .include "tables.inc"
 
 .segment "HEADER"

@@ -100,7 +100,15 @@ convert:
   stz z:P
 @pg:
   A8
-  jsr page_setup
+  ldx z:P
+  cpx #4
+  beq :+
+  jsr covered
+  bcc :+
+  lda #1            ; the layers hide it all: later
+  sta PFULL,x
+  jmp @next
+: jsr page_setup
   bcs @next
   ldx z:P
   cpx #4
@@ -152,7 +160,8 @@ convert:
   inc a
   sta z:P
   cmp #6
-  bne @pg
+  beq *+5
+  jmp @pg
   ldx #$3e          ; the row flags are used up
 : stz .loword(ROWF),x
   dex
@@ -167,6 +176,12 @@ convert:
   stz a:ATTRD
 @clean:
   .a8
+  lda a:NOMAP       ; a load in black
+  beq :+
+  ldx a:PALNZ
+  beq :++
+: jsr layers
+:
   ; scroll
   A16
   lda z:<TREG
@@ -229,6 +244,46 @@ convert:
   sta z:<OSPLIT
 : lda #1
   sta z:<FRDY
+  rts
+
+covered:            ; carry set: between the layers of $4200 and the split layer nothing is seen of the background. Keeps X
+  .a8
+  lda f:LOON
+  beq @n
+  lda f:REG42
+  bpl @n
+  lda f:REG42+1
+  cmp #9
+  bcs @low
+  lda f:REG42+2     ; from the top...
+  cmp #232
+  bcs @y
+  lda f:REG41+$20
+  and #$10
+  beq @n
+  lda f:REG42+2     ; ...to the split layer, and that to the bottom
+  cmp f:REG41+$72
+  bcc @n
+  lda f:REG41+$72
+  cmp f:REG41+$73
+  bcs @n
+  lda f:REG41+$73
+  cmp #232
+  rts
+@low:
+  lda f:REG41+$20
+  and #$10
+  beq @n
+  lda f:REG41+$72
+  cmp #9
+  bcs @n
+  lda f:REG41+$73
+  cmp f:REG42+1
+  bcc @n
+  lda f:REG42+2
+  cmp #232
+@y: rts
+@n: clc
   rts
 
 budmin:             ; A = free entries, two per unit of BUDG
@@ -700,7 +755,7 @@ page_setup:
 pg_ln: .word LNT,LNT+$400,LNT+$800
 pg_le: .word LEX,LEX+$400,LEX+$800
 pg_sl: .word SLOTS,SLOTS+$800,SLOTS+$1000
-pg_vr: .word $2000,$2400,$2800
+pg_vr: .word $2000,$2400,$7c00
 pg_en: .word 960,960,960
 
 ; attribute table -> one palette byte per cell
@@ -1123,7 +1178,7 @@ alloc:
 
 ; the same for the split layer: slots 1024-2047, VRAM $6000-$7FFF
 alloc2:
-  lda #1023
+  lda #LSPLIT/2-1025
   sta z:T0
   ldx THAND2
 @l:
@@ -1132,15 +1187,27 @@ alloc2:
   cpx #2050
   bcs :+
   ldx #2050
-: cpx #4096
+: cpx #LSPLIT
   bcc :+
   ldx #2050
 : lda REFS,x
-  beq @ok
-  dec z:T0
+  bne :+
+  phx               ; and not of a layer
+  txa
+  lsr
+  tax
+  A8
+  lda a:LSTAMP-1025,x
+  cmp a:LGEN
+  A16
+  bne @okx
+  plx
+:  dec z:T0
   bne @l
   lda #0
   rts
+@okx:
+  plx
 @ok:
   stx THAND2
   lda OWNER2-2048,x
@@ -1168,7 +1235,9 @@ alloc2:
   sta z:T1
   lda z:KEY
   jsr tq_put
-  pla
+  plx
+  jsr tsolid
+  txa
   rts
 
 ; A = key, T1 = vram word address. The tile is copied to the ring; tiles that follow each
