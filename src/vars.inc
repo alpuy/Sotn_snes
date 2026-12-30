@@ -261,4 +261,5 @@ LHROWS  = 3              ; per picture
 LHCELLS = 60
 LVERT   = $bcc6          ; $8000: a column
 LSCRB   = $bcce          ; next column that is drawn again
+LWAIT   = $bcd2          ; per layer: end of its drawing in TQ | 1. Hidden until the S-CPU gets there
 LCNT    = $bcd0          ; slots given out in this round

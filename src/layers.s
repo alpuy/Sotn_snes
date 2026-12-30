@@ -99,6 +99,36 @@ layers:
   jsr l_draw
   jsr l_hide
   ldx z:LI
+  lda a:LVAL,x
+  cmp #1
+  beq @next
+  lda a:LWAIT,x
+  beq @show
+  dec a             ; between TQR and TQW in the ring?
+  sta z:T0
+  lda z:<TQR
+  cmp z:T0
+  lda #0
+  rol
+  sta z:T1          ; 1: TQR >= T0
+  lda z:<TQW
+  cmp z:T0
+  lda #0
+  rol               ; 1: TQW >= T0
+  eor #1
+  clc
+  adc z:T1          ; behind both ends of a straight queue: 1 of 2
+  tay
+  lda z:<TQW
+  cmp z:<TQR
+  tya
+  bcs :+
+  dec a             ; wrapped: one of the two is enough
+: cmp #1
+  bcc @next         ; its cells have not arrived
+@shown:
+  stz a:LWAIT,x
+@show:
   lda f:l_bit,x
   tsb a:LOACC
 @next:
@@ -147,6 +177,9 @@ l_off:              ; the layers are hidden: their tiles may go
   stz a:LVAL
   stz a:LVAL+2
   stz a:LVAL+4
+  stz a:LWAIT
+  stz a:LWAIT+2
+  stz a:LWAIT+4
   A8
   rts
 l_round:            ; a new round of the tile cache: 1-255
@@ -461,7 +494,13 @@ l_draw:
   sta a:LY0,x
   bra @up
 @done:
-  lda #2
+  lda a:LVAL,x
+  cmp #1
+  bne :+
+  lda z:<TQW
+  ora #1
+  sta a:LWAIT,x
+: lda #2
   sta a:LVAL,x
   rts
 @stop:              ; the queues are full: go on with the next picture. A new place stays black until it is complete
