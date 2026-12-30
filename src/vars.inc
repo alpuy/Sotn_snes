@@ -229,8 +229,8 @@ LSTAMP  = $72c0          ; bytes: round in which a slot was last used
 LROW    = $bc10          ; 68 bytes
 LSPLIT  = 3200           ; slots * 2: the split layer takes them below this one (1600), the layers begin with this one
 LSTART  = 3200
-LMID    = $bcc2
-LHALF   = $bcc4
+LGOLD   = $bcc2          ; round before, whose tiles stay until all is drawn again (= LGEN: none)
+LTRY    = $bcc4
 LEND    = 3840
 W_SC    = $1e00          ; HDMA tables: map of BG2, scroll of BG2
 W_BS    = $1e20
@@ -258,3 +258,5 @@ LHB     = $bcc0
 LHROWS  = 3              ; per picture
 LHCELLS = 60
 LVERT   = $bcc6          ; $8000: a column
+LSCRB   = $bcce          ; next column that is drawn again
+LCNT    = $bcd0          ; slots given out in this round

@@ -57,7 +57,6 @@ layers:
   bne :+
   lda #LSTART
   sta a:LNEXT
-  sta a:LMID
   A8
   jsr l_round
   A16
@@ -109,7 +108,7 @@ layers:
   dex
   bpl @layer
   lda a:LWRAP       ; the tile cache has started again: draw all, so that it knows which tiles are in use
-  beq @end
+  beq @old
   stz a:LWRAP
   ldx #4
 @w:
@@ -123,6 +122,19 @@ layers:
 : dex
   dex
   bpl @w
+  bra @end
+@old:               ; every layer drawn since the round began: the tiles of the last one may go
+  ldx #4
+: lda a:LVAL,x
+  cmp #3
+  bcs @end
+  dex
+  dex
+  bpl :-
+  A8
+  lda a:LGEN
+  sta a:LGOLD
+  A16
 @end:
   A8
   lda a:LOACC
@@ -148,7 +160,11 @@ l_round:            ; a new round of the tile cache: 1-255
   dex
   bpl @z
   plx
-: rts
+: lda a:LGEN        ; no older tiles to keep
+  sta a:LGOLD
+  stz a:LCNT
+  stz a:LCNT+1
+  rts
 l_bit:  .word 8,4,2      ; bit of $212C: layer 0 = BG4, 1 = BG3, 2 = BG2
 l_base: .word $3800,$3000,$2800
 l_pri:  .word $2000,$2000,0
@@ -810,9 +826,14 @@ l_cell:             ; LS, LN, LH -> A = map word
   lsr
   tax
   A8
-  lda a:LGEN        ; in use since the cache started its last round
+  lda a:LGEN        ; in use in this round
+  cmp a:LSTAMP-1025,x
+  beq :+
   sta a:LSTAMP-1025,x
-  A16
+  inc a:LCNT        ; how many are
+  bne :+
+  inc a:LCNT+1
+: A16
   txa
   and #$03ff
   ora z:LPRI
@@ -1146,7 +1167,33 @@ l_hide:
   sta z:LN
   cmp a:LY1
   bne @row
-  rts
+  lda a:LHC         ; nothing to do: draw one column again, in turn. Cells that stayed hidden after
+  cmp #LHROWS       ; layer 1 came back over them are right again in half a second
+  bne @q
+  lda a:LFKX
+  bmi @q
+  lda z:<TQW
+  cmp z:<TQR
+  bne @q
+  jsr l_croom
+  bcc @q
+  lda a:LSCRB
+  inc a
+  cmp #34
+  bcc :+
+  lda #0
+: sta a:LSCRB
+  clc
+  adc a:LX0
+  and #$1fff
+  sta z:LS
+  jsr l_held
+  bcc @q
+  lda #$8000
+  sta a:LVERT
+  lda z:LS
+  jsr l_col
+@q: rts
 
 l_under1:           ; A = column of layer 0 (6 bits): cells that are behind something now
   .a16
@@ -1290,29 +1337,36 @@ l_hrow:             ; row LN, X = 2 * (LN & 31). Carry clear: not finished
   bra @n
 
 .segment "CODE"
-; KEY -> A = slot*2, queues the upload. The slots are given out in turn, first the ones above those that the split layer
-; prefers, then all. At the end a new round starts: every layer is drawn again, and only the slots that nobody uses are free.
+; KEY -> A = slot*2, queues the upload. The slots are given out in a circle. When LROUND are in use a new round starts: every layer is
+; drawn again, which marks the tiles in use. Until that ends the ones of the round before stay: they are on the screen.
+LROUND  = 480
 l_alloc:
   .a16
+  stz a:LTRY
   ldx a:LNEXT
 @l:
   cpx #LEND
-  bcc :+
-  ldx #2050         ; second half of the round
-: cpx a:LMID
-  bne :++
-  lda a:LHALF
-  bne :+
-  inc a:LHALF       ; the start
-  bra :++
-: A8
-  jsr l_round
-  A16
-  stz a:LHALF
+  bcc @in
+  ldx #2050
+  inc a:LTRY
+  lda a:LTRY
+  cmp #2
+  bcc @in
+  stz a:LTRY        ; seen them all: no more regard for the old ones, or a round in a hurry
+  A8
+  lda a:LGOLD
+  cmp a:LGEN
+  beq :+
+  lda a:LGEN
+  sta a:LGOLD
+  bra @in8
+: jsr l_round
   lda #1
   sta a:LWRAP
-  inc a:LHALF
-: lda REFS,x        ; in use by the split layer
+@in8:
+  A16
+@in:
+  lda REFS,x        ; in use by the split layer
   bne @nx
   phx
   txa
@@ -1321,6 +1375,9 @@ l_alloc:
   A8
   lda a:LSTAMP-1025,x
   cmp a:LGEN
+  beq @used
+  cmp a:LGOLD
+@used:
   A16
   bne :+
   plx
@@ -1333,6 +1390,26 @@ l_alloc:
   inc a
   inc a
   sta a:LNEXT
+  lda a:LCNT
+  cmp #LROUND
+  bcc :+
+  ldy z:LI          ; (not while it is black: it would begin again)
+  lda a:LVAL,y
+  cmp #2
+  bne :+
+  A8
+  lda a:LGOLD
+  cmp a:LGEN
+  bne @busy
+  pha
+  jsr l_round
+  pla
+  sta a:LGOLD
+  lda #1
+  sta a:LWRAP
+@busy:
+  A16
+:
   lda a:OWNER2-2048,x
   beq :++
   phx
@@ -1362,6 +1439,7 @@ l_alloc:
   txa
   rts
 
+.segment "CODE2"
 tsolid:             ; has every line of the tile that was queued last a pixel? Bit 15 of its owner. X = slot * 2
   .a16
   phx
@@ -1377,3 +1455,4 @@ tsolid:             ; has every line of the tile that was queued last a pixel? B
   rts
 : plx
   rts
+.segment "CODE"

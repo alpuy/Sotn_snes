@@ -1178,7 +1178,7 @@ alloc:
 
 ; the same for the split layer: slots 1024-2047, VRAM $6000-$7FFF
 alloc2:
-  lda #LSPLIT/2-1025
+  lda #LEND/2-1025
   sta z:T0
   ldx THAND2
 @l:
@@ -1187,11 +1187,11 @@ alloc2:
   cpx #2050
   bcs :+
   ldx #2050
-: cpx #LSPLIT
+: cpx #LEND
   bcc :+
   ldx #2050
 : lda REFS,x
-  bne :+
+  bne @nx2
   phx               ; and not of a layer
   txa
   lsr
@@ -1199,10 +1199,13 @@ alloc2:
   A8
   lda a:LSTAMP-1025,x
   cmp a:LGEN
-  A16
+  beq :+
+  cmp a:LGOLD
+: A16
   bne @okx
   plx
-:  dec z:T0
+@nx2:
+  dec z:T0
   bne @l
   lda #0
   rts

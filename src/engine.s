@@ -1219,6 +1219,7 @@ regs_init:
   jsr pfull
   lda #1            ; (tile cache of the layers: 0 would be the mark of every slot)
   sta f:LGEN+$410000
+  sta f:LGOLD+$410000
   ldx #7
 : txa
   sta f:REG41+$40,x
