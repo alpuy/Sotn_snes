@@ -902,6 +902,11 @@ sa1_reset:
   sta COPENT,x
   dex
   bpl :-
+  ldx #entstub_end-stubs_end-1
+: lda stubs_end,x
+  sta ENTSTUB,x
+  dex
+  bpl :-
   ldx #.loword(EXSTUB)
   stx EXITV
   ldx #.loword(RTIOP)
@@ -919,10 +924,18 @@ sa1_reset:
   lda #$d4
   sta VSTAT
   ldx #$ffff
-  stx WTAG
-  stx WTAG+2
-  stx WTAG+4
-  stx WTAG+6
+  phx
+  A16
+  txa
+  sta f:WTAG
+  sta f:WTAG+2
+  sta f:WTAG+4
+  sta f:WTAG+6
+  lda #8
+  sta f:$410000|OHAND
+  sta f:$410000|THAND
+  A8
+  plx
   inx
   stx BN
   dex
@@ -931,9 +944,6 @@ sa1_reset:
   ldx #3
   stx EN
   jsr bankset
-  ldx #8
-  stx OHAND
-  stx THAND
   jsr regs_init
   lda #$10
   sta $220b
@@ -961,10 +971,11 @@ stubs:              ; COPENT and EXSTUB run from I-RAM, visible in every program
   pla
   rti
 : jml f:nmi_late
+stubs_end:
   stz INTRAP        ; ENTSTUB. From here an NMI finds the bank of the game in PBR
   jmp (ENTP)
-stubs_end:
-.assert stubs_end-stubs = 27, error
+entstub_end:
+.assert stubs_end-stubs = 21 && entstub_end-stubs_end = 6, error
 RTIOP = EXSTUB+9
 nmiret:             ; copied to NMIRET
   inc INTRAP
@@ -1437,11 +1448,13 @@ bankset:
 @r: rts
 @miss:
   A16
-  inc MISSC
+  lda f:MISSC
+  inc a
+  sta f:MISSC
   lda BN
-  sta MISSB
+  sta f:MISSB
   lda EN
-  sta MISSE
+  sta f:MISSE
   A8
   rts
 
@@ -1456,7 +1469,7 @@ winset:
   lda f:REG41+$16
   A16
   ldx #0
-: cmp WTAG,x
+: cmp f:WTAG,x
   bne *+5
   jmp @hit
   inx
@@ -1473,10 +1486,11 @@ winset:
   bne @load
   pla
 @none:
-  inc WMISS
 .ifdef DEBUG        ; which one
   pha
-  lda WMISS
+  lda f:WMISS
+  inc a
+  sta f:WMISS
   and #$3f
   asl
   tax
@@ -1515,7 +1529,7 @@ winset:
   sta EA+2          ; also clears VAL's low byte, unused here
   plx
   pla
-  sta WTAG,x
+  sta f:WTAG,x
   A8
   phb
   lda #0
@@ -1923,7 +1937,7 @@ w41chg:
 wdirty:
   lda #1
   sta DIRTY
-  sta ATTRD
+  sta f:$410000|ATTRD
   rts
 
 iow20:
@@ -1957,7 +1971,7 @@ w2005:
   inc WTOG
   lda VAL
   and #7
-  sta XFINE
+  sta f:$410000|XFINE
   lda VAL
   lsr
   lsr
@@ -2008,12 +2022,14 @@ w2006:
 @lo: stz WTOG
   lda VAL
   sta TREG
-  ldx TREG
-  stx VREG
+  A16
+  lda TREG
+  sta f:VREG
+  A8
   rts
 w2007:
   A16
-  lda VREG
+  lda f:VREG
   and #$3fff
   tax
   lda CTRL
@@ -2022,8 +2038,8 @@ w2007:
   lda #31
 : inc a
   clc
-  adc VREG
-  sta VREG
+  adc f:VREG
+  sta f:VREG
   A8
   cpx #$3f00
   bcs @pal
@@ -2100,7 +2116,7 @@ w2007:
   and #$3f
   sta f:NPAL,x
 : lda #1
-  sta PALD
+  sta f:$410000|PALD
 @r: rts
 
 ior:
@@ -2217,7 +2233,7 @@ ior:
   .word $ffff,$0000
 ; The SA-1 core of the FXPAK/sd2snes (1.12) takes the vector of COP in E mode from $FFFC instead of $FFF4. So the reset
 ; vector leads to code that serves both: the SA-1 finds the stubs of the I-RAM at $0750, the S-CPU its own RAM.
-; $E695: build.py keeps this byte free in every program bank (drum samples of the NES, its helpers live around it),
+; ENTRYPC ($E695 with v0.874): build.py keeps this byte free in every program bank (drum samples of the NES, its helpers live around it),
 ; so no program can be stopped there and sa1_nmi knows what it interrupted.
 .segment "ENTRY"
 entry:
@@ -2239,7 +2255,7 @@ entry:
   jml f:cop_h+1
 @cold:
   jml f:reset
-.assert .loword(entry) = $e695, error
+.assert .loword(entry) = ENTRYPC, error
 .segment "VECTORS"
   .word 0,0,.loword(COPENT),0,0,0,0,0
   .word 0,0,.loword(COPENT),0,0,0,.loword(entry),.loword(brk_h)

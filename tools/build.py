@@ -207,6 +207,13 @@ for p in sorted(code,key=lambda p:(p not in traced,p not in code0,-len(los[org[p
             prg[p:p+3]=put((op,m,a>>8),a&255);n+=1
     elif p in ind:
         prg[p]=0x02;prg[p+1]=sig((op,m,org[p+1]));n+=1
+# its call into another bank keeps A in a fixed byte that the vblank handler uses too: on the stack instead
+nr=0
+for x in re.finditer(rb'\x8d(.\x06)\xa5\xa5\x48\xad\1',org,16):
+    prg[x.start():x.end()]=bytes([0x48,0x48,0xa5,0xa5,0x83,2,0x68,0xea,0xea]);nr+=1   # PHA PHA LDA $A5 STA 2,S PLA
+assert nr==2,nr
+# the boot code of both programs clears $0754-$077F, but the engine lives below $0770 (v0.874 does not do it)
+for x in re.finditer(rb'\xa2\x2b\xa9\x00\x9d\x54\x07\xca\x10\xfa',org): prg[x.start():x.end()]=bytes([0xa2,15,0xa9,0,0x9d,0x70,7,0xca,0x10,0xfa]);print('RAM clear',x.start()>>13)
 # bank-switch helpers the game copies to RAM $0700
 k=0;i=org.find(b'\x8d\x18\x41\xa5\xa5\x60')
 while i>=0:
@@ -221,15 +228,18 @@ for x in re.finditer(rb'\x8d\x18\x41(?=\x20[\x20-\x3f]\x07|\x68\x85\xa5)',org):
 DIRTY=int(re.search(r'^DIRTY\s*=\s*\$(\w+)',open(src+'/vars.inc').read(),re.M)[1],16)
 ROWF=int(re.search(r'^ROWF\s*=\s*\$(\w+)',open(src+'/vars.inc').read(),re.M)[1],16)
 z0,z1=max(((m.start(),m.end()) for m in re.finditer(rb'\0+',org[3*8192:3*8192+0xc40])),key=lambda q:q[1]-q[0])
-ENTRY=z0+2; assert ENTRY==0x695,'engine.s and rom.cfg: the COP entry of the FXPAK has to be at $E000+%x'%ENTRY
-zone={(3,63,127):[z0+3,z1],(63,):[0,z0+2],(127,):[0,z0+2]}   # the boot bank has something below z0
+ENTRY=z0+2                                 # the COP entry of the FXPAK, one byte that no program bank may use (engine.s)
+zone={(3,63,127):[[z0+3,z1]],(63,):[[0,z0+2]],(127,):[[0,z0+2]],(63,127):[[z1,0xc42]]}   # the boot bank has something else around the zeros
+PAD3=z1-z0>1000                            # v0.874: free. v0.948: a short run, blank rows of the title picture, so nothing goes into bank 3
+if not PAD3: zone.update({(3,63,127):[],(63,127):[[z0+3,0xc42]]})
 def native(st,es):
-    for k in ((es,(3,63,127)) if es in zone else ((3,63,127),)):
-        v,end=zone[k]
-        if v+len(st)<=end:
-            zone[k][0]+=len(st)
-            for e in k:prg[e*8192+v:e*8192+v+len(st)]=st
-            return bytes([0x20,v&255,0xe0+(v>>8)])
+    for k in sorted((k for k in zone if set(es or (3,63,127))<=set(k)),key=len):
+        for z in zone[k]:
+            v,end=z
+            if v+len(st)<=end:
+                z[0]+=len(st)
+                for e in k:prg[e*8192+v:e*8192+v+len(st)]=st
+                return bytes([0x20,v&255,0xe0+(v>>8)])
 def l3(a):return bytes([a&255,a>>8&255,a>>16])
 def mark(a):return b'\xa9\x01\x8f'+l3(ROWF+((a&0xffff)>>5))+bytes([0x8d,DIRTY&255,DIRTY>>8])
 def markx(a):return bytes([0x8a,0x18,0x69,a&255,0x6a,0x4a,0x4a,0x4a,0x4a,0xaa,0xa9,1,0x9f])+l3(ROWF+((a&0xff00)>>5))+bytes([0x8d,DIRTY&255,DIRTY>>8])
@@ -268,11 +278,11 @@ for (op,a,oam,es),(c,ps) in sorted(groups.items(),key=lambda q:-q[1][0]/8 if q[0
     if not q:nm+=c;continue
     for p in ps:prg[p:p+3]=q;nn+=1
 for e in(3,63,127):                         # an interrupt at the COP entry must never mean the program (engine.s, sa1_nmi)
-    assert e*8192+ENTRY not in code; prg[e*8192+ENTRY]=0xdb
-print('native sites',nn,'left to COP',nm,'free',{k:v[1]-v[0] for k,v in zone.items()})
+    assert e*8192+ENTRY not in code; prg[e*8192+ENTRY]=0xdb if e!=3 or PAD3 else org[e*8192+ENTRY]
+print('native sites',nn,'left to COP',nm,'free',{k:[z[1]-z[0] for z in v] for k,v in zone.items()})
 # the helper at $0700
 for x in re.finditer(rb'(?<!\x68)\x85\xa5(\x09\x20)?\x8d\x18\x41\xa5\xa5\x60',org):
-    prg[x.start():x.start()+7]=bytes([0xee,0x7c,0x07,0x5c,3 if x[1] else 0,0x80,0])   # INC INTRAP must run before leaving the bank: E mode interrupts do not save it
+    prg[x.start():x.start()+7]=bytes([0xee,0xfd,0x07,0x5c,3 if x[1] else 0,0x80,0])   # INC INTRAP must run before leaving the bank: E mode interrupts do not save it
     print('bank helper',x.start()>>13)
 print('code',len(traced),'->',len(code),'rejected paths',len(bad),'sites',n,'ram helpers',k,'signatures',len(sigs))
 print("pairs of the long signatures",len(exts))
@@ -402,8 +412,10 @@ pal=json.load(open(trd+'/pal.json'))
 def c15(c):return ((c&255)*31+127)//255|((c>>8&255)*31+127)//255<<5|((c>>16&255)*31+127)//255<<10
 def by(n,b):return n+':\n'+'\n'.join('  .byte '+','.join(map(str,b[i:i+32])) for i in range(0,len(b),32))+'\n'
 open(gen+'/tables.inc','w').write(SND+f'ECOUNT={len(ES)}\nCMAPN=2304\nelist: .word {",".join(map(str,ES))}\nw41tab: .addr '+'\n .addr '.join(w[i] for i in range(256))+'\n'+by('r41val',[rv.get(i,0) for i in range(256)])+'nespal: .word '+','.join(str(c15(c)) for c in pal)+'\n')
-subprocess.check_call([CA+'ca65','-g',*os.environ.get('ASFLAGS','').split(),'-I',gen,'-I',src,'-o',gen+'/engine.o','-l',gen+'/engine.lst',src+'/engine.s'])
-subprocess.check_call([CA+'ld65','-Ln',gen+'/labels.txt','-C',src+'/rom.cfg','-o',gen+'/engine.bin','-m',gen+'/map.txt',gen+'/engine.o'])
+cfg=open(src+'/rom.cfg').read().replace('@ENTRY',hex(0xe000+ENTRY).replace('0x','$')).replace('@SIZE1',hex(0x6000+ENTRY).replace('0x','$')).replace('@SIZE2',hex(0x1fb0-ENTRY).replace('0x','$'))
+open(gen+'/rom.cfg','w').write(cfg)
+subprocess.check_call([CA+'ca65','-g','-D','ENTRYPC=%d'%(0xe000+ENTRY),*os.environ.get('ASFLAGS','').split(),'-I',gen,'-I',src,'-o',gen+'/engine.o','-l',gen+'/engine.lst',src+'/engine.s'])
+subprocess.check_call([CA+'ld65','-Ln',gen+'/labels.txt','-C',gen+'/rom.cfg','-o',gen+'/engine.bin','-m',gen+'/map.txt',gen+'/engine.o'])
 rom[0:0x8000]=open(gen+'/engine.bin','rb').read()
 rom[0x7fdc:0x7fe0]=b'\xff\xff\0\0';c=sum(rom)&0xffff;rom[0x7fdc:0x7fe0]=struct.pack('<HH',c^0xffff,c)
 open(out+'/sotn.sfc','wb').write(rom)

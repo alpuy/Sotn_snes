@@ -8,13 +8,13 @@ convert1:
   beq :+
   rts
 : A16
-  inc z:<FRAMEC
-  lda z:<FRAMEC
+  inc a:FRAMEC
+  lda a:FRAMEC
   and #$ff
-  bne *+4
-  inc z:<FRAMEC     ; low byte 0 means "not in use" in IUSE
+  bne *+5
+  inc a:FRAMEC     ; low byte 0 means "not in use" in IUSE
 .ifdef DEBUG
-  lda z:<FRAMEC
+  lda a:FRAMEC
   sta f:$41b204
 .endif
   lda #$ffff
@@ -164,7 +164,7 @@ convert:
   dex
   bpl :-
   A8
-  stz z:<ATTRD
+  stz a:ATTRD
 @clean:
   .a8
   ; scroll
@@ -182,7 +182,7 @@ convert:
   ora z:T0
   sta z:T0
   A8
-  lda z:<XFINE
+  lda a:XFINE
   ora z:T0
   sta z:T0
   A16
@@ -285,7 +285,7 @@ key_setup:
   A8
   jsr getidx
   tax
-  lda z:<FRAMEC
+  lda a:FRAMEC
   sta IUSE,x        ; in use for the whole picture
   txa
   plx
@@ -427,7 +427,7 @@ newidx:
   bcc :+
   ldx #1
 : lda IUSE,x
-  cmp z:<FRAMEC
+  cmp a:FRAMEC
   beq @l
   stx INEXT
   stz IUSE,x
@@ -1079,7 +1079,7 @@ alloc:
   jmp alloc2
 : lda #1023
   sta z:T0
-  ldx z:<THAND
+  ldx a:THAND
 @l:
   inx
   inx
@@ -1093,7 +1093,7 @@ alloc:
   lda #0
   rts
 @ok:
-  stx z:<THAND
+  stx a:THAND
   lda OWNER,x
   beq :+
   phx
@@ -1283,10 +1283,10 @@ tqfree:
 
 palette:
   .a8
-  lda z:<PALD
+  lda a:PALD
   bne :+
   rts
-: stz z:<PALD
+: stz a:PALD
   A16
   stz a:PALNZ
   ldy #0
@@ -1373,7 +1373,7 @@ pxmode:
   sta PXM
   A8
   lda #1
-  sta z:<PALD
+  sta a:PALD
   A16
 @same:
   lda #8
@@ -1471,7 +1471,7 @@ sprites:
   jsr oalloc
 @have:
   tax
-  lda z:<FRAMEC
+  lda a:FRAMEC
   sta z:T0
   A8
   sta STAMP,x
@@ -1567,7 +1567,7 @@ oalloc:             ; KEY -> A = pair slot
 :
   lda #255
   sta z:T1
-  ldx z:<OHAND
+  ldx a:OHAND
   A8
 @l:
   inx
@@ -1575,12 +1575,12 @@ oalloc:             ; KEY -> A = pair slot
   bcc :+
   ldx #1
 : lda STAMP,x
-  cmp z:<FRAMEC
+  cmp a:FRAMEC
   beq @no           ; in use now
   ldy z:T1
   beq @ok           ; went round once: accept anything not in use
   inc a
-  cmp z:<FRAMEC
+  cmp a:FRAMEC
   bne @ok           ; else it was shown in the previous picture
 @no:
   ldy z:T1
@@ -1590,7 +1590,7 @@ oalloc:             ; KEY -> A = pair slot
   bra @l
 @ok:
   A16
-  stx z:<OHAND
+  stx a:OHAND
   txa
   asl
   tay
